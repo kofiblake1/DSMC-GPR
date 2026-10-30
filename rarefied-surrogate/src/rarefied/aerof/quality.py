@@ -141,34 +141,134 @@ def check(mesh, curve, resolved, area_tol=0.02, wall_dev_tol=1e-9):
                         "(one extrusion layer)"
                         % (len(span), resolved.get("extrude_axis", "y")))
 
-    # -- realised size grading ---------------------------------------------
-    # Measured on the lower side plane, which is the 2D mesh itself.
-    tris = mesh.tris_of(_geo.GROUP_SIDE_LO[0])
-    p = mesh.nodes[tris][:, :, ax]
-    edge = np.stack([np.linalg.norm(p[:, (i + 1) % 3] - p[:, i], axis=1)
-                     for i in range(3)], axis=1)
-    size = edge.mean(axis=1)
-    cent = p.mean(axis=1)
-    dist = _curves.distance_to_curve(cent, curve)
+    # -- structured O-grid: is the radial ladder what we asked for? ---------
+    # The whole point of the O-grid is that dn is exact rather than requested
+    # (it is the dial in M4's wall-gradient convergence study), so verify it
+    # against the mesh rather than trusting the .geo.
+    og = resolved.get("ogrid")
+    if og is not None:
+        lo = np.abs(mesh.nodes[:, ext_ax] - min(span)) < 1e-12 * max(1.0, t)
+        plane = mesh.nodes[lo][:, ax]
+        # Distance to the wall curve, not radius: works for any shape, and for
+        # a circle equals r - r_wall exactly.
+        dist = np.sort(_curves.distance_to_curve(plane, curve))
 
-    near = dist < 2.0 * size_min
-    rep["grading"] = {
-        "size_min_requested": size_min,
-        "size_max_requested": size_max,
-        "size_at_wall_measured": float(np.median(size[near])) if near.any() else None,
-        "size_overall_min": float(size.min()),
-        "size_overall_max": float(size.max()),
-        "growth_rate_requested": float(resolved.get("implied_growth_rate", np.nan)),
-    }
-    # Fit the realised slope dh/dd over the graded band; for a linear size law
-    # this slope is the per-cell growth ratio.
-    band = dist < resolved["dist_max"]
-    if band.sum() > 50:
-        slope = float(np.polyfit(dist[band], size[band], 1)[0])
-        rep["grading"]["growth_rate_measured"] = slope
-        if slope > 0.35:
-            notes.append("measured size growth is %.2f per cell; above ~0.2 "
-                         "the near-wall transition is coarse" % slope)
+        # Cluster with a RELATIVE tolerance. A fixed decimal rounding splits
+        # clusters on float noise and makes the growth ratio meaningless.
+        edges = [0]
+        for k in range(1, len(dist)):
+            if dist[k] - dist[edges[-1]] > 1e-7 * max(og["dn"], dist[k]):
+                edges.append(k)
+        levels = np.array([dist[edges[i]:(edges[i + 1] if i + 1 < len(edges)
+                                          else len(dist))].mean()
+                           for i in range(len(edges))])
+        counts = np.array([(edges[i + 1] if i + 1 < len(edges) else len(dist))
+                           - edges[i] for i in range(len(edges))])
+
+        rep["ogrid"] = {
+            "n_levels": int(len(levels)),
+            "expected_levels": int(og["n_radial"] + 1),
+            "nodes_per_level_min": int(counts.min()),
+            "nodes_per_level_max": int(counts.max()),
+            "expected_nodes_per_level": n_surf,
+        }
+        if len(levels) != og["n_radial"] + 1:
+            problems.append(
+                "O-grid has %d radial levels, expected n_radial+1 = %d -- the "
+                "transfinite constraint did not take"
+                % (len(levels), og["n_radial"] + 1))
+        elif counts.min() != n_surf or counts.max() != n_surf:
+            problems.append(
+                "O-grid radial levels hold %d-%d nodes, expected exactly "
+                "n_surf = %d" % (counts.min(), counts.max(), n_surf))
+        else:
+            step = np.diff(levels)
+            ratio = step[1:] / step[:-1]
+            rep["ogrid"].update({
+                "dn_measured": float(step[0]), "dn_requested": og["dn"],
+                "growth_measured_mean": float(ratio.mean()),
+                "growth_measured_std": float(ratio.std()),
+                "growth_requested": og["growth"],
+                "last_cell_measured": float(step[-1]),
+            })
+            if abs(step[0] - og["dn"]) > 1e-3 * og["dn"]:
+                problems.append(
+                    "O-grid first cell is %.6e, requested dn = %.6e (%.2f%% "
+                    "off); Transfinite Progression did not honour it"
+                    % (step[0], og["dn"], 100 * (step[0] - og["dn"]) / og["dn"]))
+            if abs(ratio.mean() - og["growth"]) > 1e-3 * og["growth"]:
+                problems.append(
+                    "O-grid growth ratio is %.6f, requested %.6f"
+                    % (ratio.mean(), og["growth"]))
+
+        # Structured triangle count per side plane is exact: 2 per quad.
+        want_tris = 2 * n_surf * og["n_radial"]
+        got_tris = len(mesh.tris_of(_geo.GROUP_SIDE_LO[0]))
+        rep["ogrid"]["side_plane_tris"] = int(got_tris)
+        rep["ogrid"]["side_plane_tris_expected"] = int(want_tris)
+        if got_tris != want_tris:
+            problems.append(
+                "side plane has %d triangles, expected 2 x n_surf x n_radial = "
+                "%d -- the mesh is not fully structured"
+                % (got_tris, want_tris))
+
+    # -- hybrid BL extrusion: is the first layer at dn, all the way round? --
+    bl = resolved.get("bl")
+    if bl is not None:
+        lo = np.abs(mesh.nodes[:, ext_ax] - min(span)) < 1e-12 * max(1.0, t)
+        plane = mesh.nodes[lo][:, ax]
+        d = _curves.distance_to_curve(plane, curve)
+        off = np.sort(d[d > 1e-3 * bl["dn"]])[:n_surf]
+        rep["bl"] = {
+            "n_layers": bl["n_layers"], "growth": bl["growth"],
+            "dn_requested": bl["dn"],
+            "first_layer_distance_min": float(off.min()),
+            "first_layer_distance_median": float(np.median(off)),
+            "first_layer_distance_max": float(off.max()),
+            "thickness": bl["thickness"],
+            "edge_aspect_median": bl["edge_aspect_median"],
+        }
+        # The first layer is offset along the vertex-bisector normal, so its
+        # distance to the polygon is dn*cos(half the vertex turn), within a
+        # fraction of a percent of dn on these finely resolved walls.
+        if abs(np.median(off) - bl["dn"]) > 0.02 * bl["dn"] or off.min() < 0.9 * bl["dn"]:
+            problems.append(
+                "BL first layer sits %.4g-%.4g (median %.4g) from the wall, "
+                "requested dn = %.4g" % (off.min(), off.max(), np.median(off), bl["dn"]))
+
+    # -- realised size grading ---------------------------------------------
+    # Only meaningful for the "circle" topology, where an isotropic
+    # Distance+Threshold field sets a single cell SIZE that grows with distance.
+    # The O-grid has no such field: its radial spacing is set by a transfinite
+    # progression and is checked above, so fitting a size-vs-distance slope here
+    # would report a number with no corresponding requested value.
+    if og is None and bl is None:
+        tris = mesh.tris_of(_geo.GROUP_SIDE_LO[0])
+        p = mesh.nodes[tris][:, :, ax]
+        edge = np.stack([np.linalg.norm(p[:, (i + 1) % 3] - p[:, i], axis=1)
+                         for i in range(3)], axis=1)
+        size = edge.mean(axis=1)
+        cent = p.mean(axis=1)
+        dist = _curves.distance_to_curve(cent, curve)
+
+        near = dist < 2.0 * size_min
+        rep["grading"] = {
+            "size_min_requested": size_min,
+            "size_max_requested": size_max,
+            "size_at_wall_measured": float(np.median(size[near])) if near.any() else None,
+            "size_overall_min": float(size.min()),
+            "size_overall_max": float(size.max()),
+            "growth_rate_requested": float(resolved.get("implied_growth_rate", np.nan)),
+        }
+        # Fit the realised slope dh/dd over the graded band; for a linear size
+        # law this slope is the per-cell growth ratio.
+        band = dist < resolved["dist_max"]
+        if band.sum() > 50:
+            slope = float(np.polyfit(dist[band], size[band], 1)[0])
+            rep["grading"]["growth_rate_measured"] = slope
+            if slope > 0.35:
+                notes.append("measured size growth is %.2f per cell; above ~0.2 "
+                             "the near-wall transition is coarse" % slope)
 
     return (len(problems) == 0), problems, notes, rep
 
@@ -204,6 +304,27 @@ def format_report(rep, problems, notes):
                  % (w["n_nodes"], w["expected_nodes"],
                     w.get("max_deviation_from_curve", float("nan")),
                     w.get("extrude_planes")))
+    if "ogrid" in rep:
+        o = rep["ogrid"]
+        L.append("O-grid  %d radial levels (expect %d)  %d nodes/level (expect %d)"
+                 % (o["n_levels"], o["expected_levels"],
+                    o["nodes_per_level_min"], o["expected_nodes_per_level"]))
+        if "dn_measured" in o:
+            L.append("        dn %.4e (requested %.4e)   growth %.6f +- %.1e "
+                     "(requested %.6f)"
+                     % (o["dn_measured"], o["dn_requested"],
+                        o["growth_measured_mean"], o["growth_measured_std"],
+                        o["growth_requested"]))
+        L.append("        side-plane tris %d (expect %d)"
+                 % (o["side_plane_tris"], o["side_plane_tris_expected"]))
+    if "bl" in rep:
+        b = rep["bl"]
+        L.append("BL  %d layers, growth %.4g, thickness %.4g   first layer %.4e-%.4e "
+                 "(median %.4e, requested %.4e)   BL-edge aspect %.2f"
+                 % (b["n_layers"], b["growth"], b["thickness"],
+                    b["first_layer_distance_min"], b["first_layer_distance_max"],
+                    b["first_layer_distance_median"], b["dn_requested"],
+                    b["edge_aspect_median"]))
     if "grading" in rep:
         g = rep["grading"]
         L.append("size at wall %.4g (requested %.4g)   growth measured %.3f (requested %.3f)"

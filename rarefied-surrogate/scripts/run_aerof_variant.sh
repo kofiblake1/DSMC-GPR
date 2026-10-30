@@ -1,32 +1,47 @@
 #!/bin/bash
-# Run a FluidFile variant of the Case2 setup on the same mesh.
+# Run a solver-setting variant of a prepared case, reusing its mesh.
 #
-# An impulsive start into a uniform M=3 field drives a negative-pressure
-# failure at the stagnation region within ~10 iterations, because second-order
-# reconstruction extrapolates across the bow shock while it is still forming.
-# This script exists to try the standard remedies one at a time and report
-# which are actually needed.
+# WHY THIS EXISTS: a Mach-10 blunt-body start is prone to negative pressure in
+# the near-wall cells before the bow shock forms -- the whole field begins as
+# uniform freestream and the no-slip isothermal wall is imposed instantaneously,
+# so second-order reconstruction extrapolates through a discontinuity that is
+# still one cell wide. The handoff (section 5) anticipates needing to tune the
+# upwinding (Beta) and dissipation (Gamma) and to iterate. This script makes
+# each attempt cheap: the mesh, sower output and everything else are shared by
+# symlink, so only the FluidFile differs.
 #
-# Usage:  ./run_variant.sh <name> [sed-expression ...]
-#   ./run_variant.sh failsafe 's/FailSafe = Off;/FailSafe = On;/'
+# SOLVER SETTINGS ARE THE USER'S CALL, not the pipeline's. This script does not
+# choose them; it runs what you pass. For reference the available fluxes are
+# Roe, VanLeer, HLLE, HLLC, RotatedRiemann (IoDataCore.C:3313) -- AERO-F has no
+# AUSM.
+#
+# Usage:
+#   BASE=$SCRATCH/argon_cylinder_kn0p002 SIM=argon_cylinder_kn0p002 \
+#     ./scripts/run_aerof_variant.sh <name> [sed-expression ...]
+#
+# Examples (illustrative only -- not recommendations):
+#   ./scripts/run_aerof_variant.sh cfl01   's/Cfl0 = 1;/Cfl0 = 0.1;/'
+#   ./scripts/run_aerof_variant.sh order1  's/Reconstruction = Linear;/Reconstruction = Constant;/'
+#   ./scripts/run_aerof_variant.sh failsafe 's/FailSafe = Off;/FailSafe = On;/'
 
 set -uo pipefail
 
 NAME=$1; shift
-BASE=${BASE:-$SCRATCH/aerof_case2}
-SRC_FLUID=${SRC_FLUID:-$SCRATCH/aerof_case2_m3/simulations/Case2/FluidFile}
-DST=$SCRATCH/aerof_m3_$NAME
+BASE=${BASE:?set BASE to a prepared case root}
+SIM=${SIM:-Case2}
+NP=${NP:-4}
+DST=$BASE-var-$NAME
 
-mkdir -p "$DST"/simulations/Case2/{results,references,postpro}
+mkdir -p "$DST/simulations/$SIM"/{results,references,postpro}
 # sources/ and data/ are identical for every variant: only the FluidFile
-# changes, so link rather than copy.
+# changes, so link rather than copy (the argon data/ is ~12 MB per case).
 for d in sources data; do
   [ -e "$DST/$d" ] || ln -s "$BASE/$d" "$DST/$d"
 done
 
-cp "$SRC_FLUID" "$DST/simulations/Case2/FluidFile"
+cp "$BASE/simulations/$SIM/FluidFile" "$DST/simulations/$SIM/FluidFile"
 for expr in "$@"; do
-  sed -i "$expr" "$DST/simulations/Case2/FluidFile"
+  sed -i "$expr" "$DST/simulations/$SIM/FluidFile"
 done
 
 ml purge >/dev/null 2>&1
@@ -35,14 +50,15 @@ ml gcc/9.1.0 openmpi/4.0.3 imkl/2019 >/dev/null 2>&1
 
 cd "$DST"
 start=$(date +%s)
-timeout 1800 mpirun -np 4 /home/groups/cfarhat/bin/aerof2 \
-  simulations/Case2/FluidFile > simulations/Case2/log.out 2>&1
+timeout "${TIMEOUT:-3600}" mpirun -np "$NP" /home/groups/cfarhat/bin/aerof2 \
+  "simulations/$SIM/FluidFile" > "simulations/$SIM/log.out" 2>&1
 rc=$?
 wall=$(( $(date +%s) - start ))
 
-its=$(grep -c '^It ' simulations/Case2/log.out)
-last=$(grep '^It ' simulations/Case2/log.out | tail -1)
-negp=$(grep -c 'negative pressure' simulations/Case2/log.out)
+log="simulations/$SIM/log.out"
+its=$(grep -c '^It ' "$log")
+last=$(grep '^It ' "$log" | tail -1)
+negp=$(grep -c 'negative pressure' "$log")
 
-printf '%-16s rc=%-3s %4ss  its=%-5s neg_p=%-6s %s\n' \
+printf '%-14s rc=%-3s %5ss  its=%-6s neg_p=%-7s %s\n' \
   "$NAME" "$rc" "$wall" "$its" "$negp" "$last"

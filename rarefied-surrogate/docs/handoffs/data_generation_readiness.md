@@ -1,0 +1,380 @@
+# Data-generation readiness: recipes, decisions, experiment log, sampling status, loose ends
+
+Status as of 2026-10-29. This is the consolidated record before a long data-generation run. It supersedes the scattered
+statements in older docs, which are listed in §1 together with what is stale in each.
+
+**If you are an agent on Sherlock:** read `/etc/agents/AGENTS.md` first (Rule 12). Heavy work only inside a Slurm
+allocation, and pack multi-node jobs onto whole nodes (`--nodes=N --ntasks-per-node=24`, `-p cfarhat`).
+
+---
+
+## 1. Where things are documented
+
+| Topic | Authoritative now | Older / stale |
+|---|---|---|
+| Decisions E1–E4, M1–M13 | `docs/decisions/DECISIONS.md` (2026-10-29 amendments at the end) | the original M3, M6 and M11 texts (amended) |
+| AERO-F recipe, convergence history | **this file §2.1**; `docs/handoffs/aerof_base_drain_convergence.md` §10 (results), §3–§9 (history) | `aerof_base_drain_convergence.md` §2–§3 ("never converges", CflMax 1000, Eps 1e-18 as the recipe); `argon_cylinder.md` (1.64 D O-grid, 256-point wall, Kn 0.002–0.25); `config/cases/argon_cylinder_kn0p*.yaml` |
+| Round-3 test plan | `docs/handoffs/aerof_base_drain_next_experiments.md` (executed; results in convergence §10) | its test N ("strong symmetry") premise, which was invalid |
+| AERO-F mesh pipeline | `docs/handoffs/aerof_mesh_and_case2.md`, `PIPELINE.md` [4a] | `PIPELINE.md:24` ("hyperbolic extrusion"), `PIPELINE.md:197` (20 D), `config/schema.md` (no `extrude` topology) |
+| DSMC stage recipe | **this file §2.2** (from the code: `sparta/deck_air.py`, `sparta/stage2.py`, `sparta/stage3.py`, `scripts/stage3_decks.py`) | `PIPELINE.md` [2]/[3] (pickles, "unwritten" region generator) |
+| Stations, sampling | **this file §2.3–§2.4** | DECISIONS M6 ("frozen normal offset", amended); `PIPELINE.md:121-130` ("format open") |
+| Hermite targets (A, B), density | **this file §2.5**; `src/rarefied/moments/{targets,half_range}.py` docstrings | DECISIONS M11 ("proposed", resolved in direction) |
+| Base state / CFD features ([4c]) | `PIPELINE.md` [4c] and Contract D | `PIPELINE.md:501-504` FILL IN (already filled at :441-461) |
+| Campaign / sampling design | **this file §4**; `src/rarefied/campaign.py`; `config/campaigns/*/campaign.json` | none in markdown before this file |
+| Memory (for agent sessions) | `~/.claude/projects/-home-users-kofib-DSMC-GPR/memory/*.md` | — |
+
+Other stale pointers:
+- `README.md:12, 70, 82, 86, 117, 246` point to the superseded `argon_cylinder_cfd.md`, call [4c] unwritten, or call
+  `features/` empty.
+- `PIPELINE.md:538-548` (registry counts), `:613` (`aerof/` empty), `:624`, `:634`.
+
+## 2. Final recipes (what to run)
+
+### 2.1 AERO-F (CFD base state)
+
+**Mesh** (`scripts/prep_argon_aerof.py` → `aerof.pipeline.run_case`, `farfield_topology="extrude"`):
+- **Wall:** the SPARTA surface polyline itself (300 points on the cylinder; identity enforced to 1e-9 m).
+- **Boundary-layer block:** marched off the wall to 0.05 D; first cell `dn = blmesh.first_cell_for(D, Re_D)`, growth
+  1.05. The gmsh outer region has a wall-distance threshold size field.
+- **One-layer extrusion:** z thickness 0.05 D.
+- **Farfield:** circular, radius = max(table[Kn] × D, 8 λ∞). The cylinder table is 0.01: 1.64, 0.1: 2.5, 0.25: 8,
+  1: 25, 5 and 10: set by 8 λ∞ (37 D, 74 D). Far-field cell cap = max(0.05 D, λ∞/20, 0.15 D at Kn 1).
+  - **Not yet a general rule; see L4.**
+- **z-planes:** `SlipFixed` (weak slip).
+  - **Do not use `Symmetry`.** sower maps it to code 6 = `BC_POROUS_WALL_FIXED`, and no sower name produces
+    `BC_SYMMETRY` (11) (`/home/groups/cfarhat/Codes/sower/FluidDomain.C:63`).
+- **Partitioning:** 240 parts (10 × 24-core nodes) for the 25–74 D domains; 24–96 parts are enough for about 100k
+  nodes.
+
+**Step 1** (template `FluidFileABL1.tmpl`, unchanged):
+- **Numerics:** ArtificialBoundaryLayer initial condition, `Reconstruction = Constant`, Approximate Jacobian.
+- **CFL and stopping:** Hybrid CflLaw (Cfl0 1, CflMax 25, floor 0.5); Eps 1e-6, MaxIts 500.
+- **Outcome:** converges at every Kn tested, in 330–470 iterations, or reaches the 500 cap at about 1e-5 (Kn 0.1).
+  The 19–32 CFL cuts at iterations 0–2 are a normal startup transient.
+
+**Step 2** (template `FluidFileABL2.tmpl`; **recipe folded into the template on 2026-10-29**):
+- **Numerics:** Linear reconstruction, Venkatakrishnan limiter (Eps 0.1) with `PreComputeLimiter = On`,
+  least-squares gradients, Beta 0.5, Gamma 1.
+- **Flux:** RotatedRiemann (3 × HLLE, `PreCompute = On`).
+- **Solver:** Exact Jacobian, BackwardEuler, GMRES(200)/RAS, `FailSafe = AlwaysOn`.
+- **CFL and stopping: `CflMax = 100`, `Eps = 1e-7`, `MaxIts = 4000`.**
+  - Eps is relative to **step 1's initial residual**: the restart file carries that reference
+    (`TsDesc.C:1380`).
+- **Optional 1e-10 continuation:** restart from the 1e-7 state with `Eps = 1e-10` and 4000 more iterations
+  (`round3/run_conv1e10.sh`).
+- **Why CflMax 100:**
+  - CflMax 1000 limit-cycles at Kn 0.1 and bursts at the farfield at Kn 1.
+  - CflMax 10 is stable but about 2.5× slower to 1e-7.
+  - CflMax 100 with the 1e-7 stop reaches 1e-7 at every Kn tested.
+
+**Convergence check** (residual alone is not sufficient, because it is blind to the near-vacuum base):
+- residual ≤ 1e-7 on a clean (non-fail-safe) iteration;
+- drag steady to 1e-5 or better over the last 50–100 iterations.
+- The 8–9e-5 values printed on fail-safe iterations are an artefact of that one evaluation, not the solution
+  residual.
+
+**Post-processing:**
+- sower merge into `<sim>/<tag>/postpro/`, then `scripts/build_targets.py --postpro-tag <tag>`.
+- Gradients are P1-reconstructed (`aerof/stations.py`).
+
+### 2.2 DSMC (SPARTA) multi-step recipe (as coded)
+
+1. **Stage 1** (`sparta/deck_air.write_case`):
+   - **Grid:** base cell about λ∞, J nested 2×2 refinement levels in an inner box of 1.2× the body extent.
+   - **Particles:** fnum = n∞/ppc_stage1; start from vacuum.
+   - **Time step:** dt = min(dt_mct·τ, transit-cell·h_in/U).
+   - **Length:** `flowthroughs_stage1` flow-throughs, rounded up to the 1000-step averaging period. Averages and a
+     restart are written at the end.
+   - **Inflow:** on xlo, ylo and yhi, so the flow must be along +x.
+2. **Stage 2** (`stage2.size` from the stage-1 dump):
+   - **Refinement:** λ_ref = 10th percentile in a 2-cell wall band; `k = ceil(log2(h_in/(0.5 λ_ref)))` refinement
+     levels (at most 6), each a quantile box plus a distance band.
+   - **Time step:** dt2 = min(dt1, 0.5 τ_ref, 0.5 h/(|u|+c̄)).
+   - **Length:** max(2 flow-throughs, 2000 steps).
+3. **Stage 2b (refill):** fnum ÷ f with f = 2^k ≤ 8, chosen by the stage-3 budget, for at least 2 more flow-throughs.
+4. **Stage 3 sampling** (`scripts/stage3_decks.py`, `sparta/stage3.py`):
+   - **Budget:** ≥ 400 particles in the emptiest station, n_sample = max(1000, 2e6 raw samples / emptiest).
+     `--max-sample` caps the length.
+   - **Decorrelation:** min(5 τ_wall, 2 L/U).
+5. **Moving on is a human decision.** `scripts/stage2_check.py` reports Cd drift, the pitot ratio and Kn_cell, and
+   gates nothing.
+
+### 2.3 Stations (decided: thickness from DSMC; same geometric regions on both solvers)
+
+- **Layout:** 30 stations by arc length on the wall polyline (12° = 10 segments each on the cylinder). Vertices
+  turning more than 30° become corner stations.
+- **Regions:** each station is a union of convex slab and wedge parts (`sparta/stations.build`) and is checked by
+  Monte Carlo (`validate`).
+- **Thickness ("thin" set `stage3_00_thin`):** δ = max(min(c λ_wall, cap·L), floor).
+  - c = 0.25, cap = 0.01 L, floor = floor_cells·h_finest (default 0).
+  - **Since 2026-10-30 (L20):** the stage-3 time step is dt3 = min(dt2, min δ / (3 c̄(T_w))). The time step,
+    not the station, yields to the "≥ 3 wall-molecule steps across a station" rule.
+  - **The old rule** was floor = max(floor_cells·h_finest, 3 c̄(T_w)·dt2). It thickened hot-wall stations to
+    3× δ on v08.
+  - The regular set uses c = 1, cap = 0.05.
+  - On the Kn 1 cylinder every thin station hits the cap (3.05 mm).
+- **Files:** `out/<set>/stations.txt` (read by `fix ave/histo_stations`) and `stations.json` (segments, frames, δ,
+  budget).
+- **AERO-F side:** the same wall node indices.
+  - **Features:** wall-node values, trapezoid length-weighted over the station's segments; this is the deploy form,
+    available at any fluid-mesh wall node.
+  - **Diagnostics:** area averages over the station polygons.
+
+### 2.4 Velocity-distribution sampling
+
+- **Station figure (2026-10-29):** `python3 scripts/plot_stations.py <case> [--set stage3_00_thin]` writes
+  `out/<set>/stations.png`. It is read-only and draws the as-built stations:
+  - whole body and three zooms over the sizing-dump cells, coloured by Kn_cell;
+  - λ_wall and δ along the wall, with the constraint that sets δ;
+  - expected vs sampled particles per station (per species);
+  - validation summary.
+  Runtime is 4–30 s.
+
+- **Command:** one `fix ave/histo_stations` (nevery 10; Nfreq = n_sample; cell weighting).
+- **Binning:** 3D histogram in the station frame (t, n, z), **±8000 m/s, 160 bins per axis** plus edge bins.
+  This is the campaign standard from 2026-10-29 (DECISIONS M20). Pre-10-29 argon data used ±5000/100.
+- **Edge gate:** edge-bin weight below 1e-3 per station (`targets.check_edges`).
+- **Output:** binary file `hist.<step>.bin` (`io/histo_stations.py`).
+- **Density:** n_dsmc = total weight / (n_samples × station gas area).
+
+### 2.5 Hermite targets and base Maxwellian
+
+- **Base Maxwellian** (deploy-consistent, per wall node or station):
+  - T = T_w + T_jump; u_t = u_slip;
+  - n_cfd = p_w/(k T).
+  - Slip and jump use the **bounded** form: the CFD value at ξ = λ and ζ = 2γ/(γ+1)·λ/Pr, with the probe capped at
+    0.25 D. This amends M3's linear form, which diverged in wakes.
+- **(A) Full range:**
+  - **Expansion:** one Maxwellian about (u_slip, 0, 0) with σ² = vs·kT/m, probabilists' Hermite, K = 3–5,
+    vs = 1, 2.
+  - **Moments:** Cp and Ch exact from K ≥ 3–4. Cf is a half-range moment and is poorly represented at high Kn
+    (28–39% at Kn ≥ 1).
+- **(B) Half range (decided 2026-10-21, kept alongside A):**
+  - **Incoming half** (v_n < 0) about the CFD Maxwellian.
+  - **Outgoing half** about the wall Maxwellian (T_w, Γ_out = Γ_in). Ideal diffuse: c_000 = 1, others 0.
+  - **Basis:** orthonormal Hermite in t and z, half-range polynomials in |v_n|.
+  - **Moments:** exact for Γ_in and Cf at K ≥ 2, Cp at K ≥ 3, Ch at K ≥ 4.
+- **Density (decided 2026-10-28; targets implemented 2026-10-29, DECISIONS M11/M18):**
+  - **Decision:** the coefficients must reproduce the fluxes **with the CFD density**, since the model never sees
+    n_dsmc.
+  - **Current code:** the pmf is normalized (c_000 = 1) and the check moments use n_dsmc. `density_ratio` =
+    n_dsmc/n_cfd is stored separately.
+  - **Plan:**
+    - density-absolute coefficients a = (n_dsmc/n_cfd)·c (for B: ×w_h per half);
+    - learned in factored form, log(n_dsmc/n_cfd) plus shape;
+    - flux loss computed with n_cfd.
+- **Station table:** `features/station_table.py` holds 27 nondimensional inputs (geometry, freestream, CFD wall) and
+  the targets above.
+
+## 3. Experiment log and outcomes (2026-10-21 → 10-28)
+
+Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run directories are under
+`$SCRATCH/argon_cylinder_m10_aerof/`.
+
+| # | Experiment | Outcome |
+|---|---|---|
+| 1 | Kn 1 at CFL ≤ 100 (25 D) | Outer-boundary shock reflection, a burst after the CFL law ramped 0.5 → 100; the final output step unphysical |
+| 2 | Kn 1 at CFL ≤ 10 | Bursts gone. Apparent non-convergence = fail-safe print artefact; base region drains to 6e-8 ρ∞ (DSMC ~3e-3) |
+| 3 | A: limiter refresh (Eps 1, Freq 50) | Same drain, fewer fail-safes. Frozen limiter **not** the cause |
+| 4 | B: live rotated-Riemann directions (± CFL floor 5) | Same drain at matched pseudo-time; 2.7–3.3× slower per iteration |
+| 5 | C: first order, long run | Holds a filled base (1.7e-2 ρ∞), steady |
+| 6 | β = 0.25 / 1/3 / 0.75 (β = (1−κ)/2) | All drain. Fail-safes 156 / 95 / 28 vs 43 at 0.5: larger β is more robust |
+| 7 | Weighted LS, Galerkin gradients | Drain identically |
+| 8 | G: rotated-Riemann reference direction = inlet | Identical (source: reference only permutes n1/n2) |
+| 9 | AERO-F Maxwell slip BC | Dead code (no caller, ZeroConstant = 0, no T jump) |
+| 10 | J: base mass budget | First-order outflow ≈ 2× the numerical-diffusion estimate; Kn 0.01 ≈ 0. **H1 supported** |
+| 11 | K: realizability, breakdown | Rz > 1 in 8.5 / 68 / 84% of base nodes at Kn 0.01 / 0.1 / 1. Kn_GLL > 0.05 is uninformative as a flag |
+| 12 | H: first-order γ sweep | Base min 1.76e-2 → 1.58e-3 → 8.3e-5 for γ 1 → 0.5 → 0.25. **H1 supported** |
+| 13 | I: HLLC, Roe at first order | Fill ÷7.6 |
+| 14 | N: "symmetry" z-planes | Actually porous wall (code 6). vz = 0, drain unchanged, drag +1.06% (cause unattributed) |
+| 15 | O: Galerkin advective operator | SIGFPE on the first residual |
+| 16 | P: `FailSafe = On` | Same drain, 6.5× more fail-safes |
+| 17 | Q: density/pressure floors 1e-6, 1e-5 | No fixed point by iteration 2000; drag insensitive (0.016%) |
+| 18 | M: base-refined mesh (h ÷ 2) | First-order fill and diffusion estimate ÷2. Second-order drain unchanged. **Not H2** |
+| 19 | R: Kn 0.25 benchmark | Drains like Kn 1 (no published figure to compare against yet) |
+| 20 | T: Kn 0.1 long run, CflMax 1000 | "Refill" to 0.05 ρ∞ came from `AlwaysOn` first-order tags (4,829 nodes along the lee wall) |
+| 21 | CFL 100 vs 10, time to convergence | CFL 10 is 2.2–2.6× slower to 1e-6 and 1e-7 |
+| 22 | **Recipe (CflMax 100 + Eps 1e-7)** | 1e-7 in 5.5–14 min at Kn 0.1, 1, 5 and 10 |
+| 23 | **1e-10 continuation** | Reached at Kn 0.1 (it 1547), 1 (1581), 5 (848) and 10 (849); no stall. Drag converged to 1e-8–1e-6 |
+| 24 | NS drag vs DSMC | Cd ratio 1.0 / 1.1 / 2.0 / 4.3 / 6.4 at Kn 0.01 / 0.1 / 1 / 5 / 10 (no-slip shear) |
+| 25 | Hermite (B), K = 4, about the slip-corrected CFD base, with n_dsmc | Windward Cp 0.3–0.6%, Cf 0.9–2.0%, Ch 1.9–4.7% of peak at **all** Kn up to 10 |
+| 26 | Density ratio n_dsmc/n_cfd | Windward 0.12–1.02; lee 18 – 5e5 at Kn ≥ 1 (the drained NS base) |
+
+**Conclusions:**
+- Second-order AERO-F converges at high Kn with the recipe.
+- Hermite (B) can represent the DSMC wall fluxes at every Kn up to 10, given the density.
+- The remaining hard part is **density**: the corrector must supply a ratio that reaches 1e5 on the lee side.
+- NS wall fluxes and the lee-side base are physically wrong at Kn ≥ 1. That is the correction the method exists
+  to learn.
+
+## 4. Dataset design status
+
+**Shapes:**
+- `scripts/my_shapes/dataset/manifest.csv`: 140 shapes, 7 families (2026-10-14).
+- `dataset_sharp/manifest.csv`: 20 sharp diamonds (10-16).
+- Drawn with seeded random draws (`make_dataset.py:57-58`).
+
+**Flow-condition campaign** (`src/rarefied/campaign.py`, `scripts/sample_campaign.py`):
+- **Current design:** `config/campaigns/air_m5-10_80-120km_kn0.01-5_tw500-2500/` (untracked).
+  - 200 cases, optimized Latin hypercube (seed 20261016): Mach 5–10, altitude 80–120 km, log-Kn 0.01–5,
+    T_wall 500–2500 K.
+  - **Gas:** N₂/O₂ air (0.79/0.21).
+  - **Freestream:** ρ and T∞ from USSA 1976 (T∞ 187–359 K); L = λ∞/Kn (1.2 mm–152 m); Re_L 1.5–997.
+  - **Shapes:** 160 unique, 25 cases per family across 8 families (40 shapes repeat).
+- **Superseded:** the earlier 75-case design (Kn 0.05–5, T_w fixed at 500 K).
+
+**What has been run:**
+- Only SPARTA smoke and stage-3 tests on 4 campaign cases (`$SCRATCH/sparta_campaign_{smoke,test}`).
+- **No campaign case has an AERO-F case.**
+- The `myshapes_run0*` cases are argon, Mach 10, T_w 500 K and 0.3048 m, not campaign rows.
+
+## 5. Loose ends before the long run
+
+**Update 2026-10-29, L1 decided (DECISIONS M18, M19):**
+- **Scope:** air is the priority. Mixture VDFs are mass-weighted (per-species histograms combined in
+  post-processing), and the energy flux is translational.
+- **Validation first:** a 10-shape air validation set plus a reference air cylinder, before the campaign.
+- **Work order:**
+  1. ~~Per-species histograms and mixture (ρ-based) targets, plus the CFD-density contract (L5, L10).~~ Done
+     2026-10-29 (M18 implementation, M11). Untested in SPARTA so far: the first air stage 3 is the test.
+  2. ~~Case-dependent histogram range (L7).~~ Done 2026-10-29: fixed ±8000/160 plus an edge gate (M20).
+  3. ~~Station fixes (L8, L9, L11).~~ Done 2026-10-29.
+  4. ~~AERO-F air builder from manifest rows (L3) and the farfield rule (L4).~~ Built 2026-10-29 (M21);
+     test job 50197969.
+  5. ~~Regenerate the manifest (L2) and select the validation cases.~~ Done 2026-10-30:
+     the 200-case manifest was regenerated (stale copy kept as `manifest_2026-10-16_stale.csv`), and
+     `air_validation_v1` was drawn (M19 table).
+  6. Ledger and gates (L12).
+  7. Run, then review.
+
+**Update 2026-10-30: first air DSMC test (v08_fourier_blob_4: Mach 5, T_w 2500 K, Kn 0.063, job 50313007)**
+- **Chain:** stages 1 → 2 → 2b (ppc ×8) → 3 ran unattended in 24 min on one node, using the new
+  `scripts/stage2_decks.py`.
+- **Per-species fixes:** SPARTA accepted them (`mixture hs_N2/hs_O2`, `HS_N2/HS_O2 ... mix`).
+  - Memory: 3.01 GB/rank and 72.3 GB per node, as predicted.
+  - Output: 80 MB per case.
+  - Edge weight: 0.
+- **Mixture combine:** n_N2/n_O2 median 3.74 (freestream 3.76; base up to 4.76); m_mix within 0.5%; histogram
+  density vs cell averages ±2%.
+- **Surface check:**
+  - Cp 0.87% of peak; Γ_in 5.0%; Cf 6.6%.
+  - Ch 33% with the full two-half energy flux, but 9.5% with the diffuse-wall closure (E_in − 2kT_w Γ_in).
+  - Argon Kn 1, for comparison: all about 3–4%.
+- **Cause (new loose end L20):** the δ floor 3 c̄(T_w)·dt binds at every segment, giving δ = 14.5 mm against
+  the intended about 5 mm.
+  - Stage 2 added no levels (Kn_cell ≈ 9), so dt is stage 1's transit dt.
+  - The hot wall makes c̄_w about 1360 m/s.
+  - Thick stations let collisions, including rotation–translation exchange, change the re-emitted half
+    before it is sampled.
+
+**Blockers** (decide or fix before launching):
+- **L1 Validation scope vs campaign scope.** Everything above is validated for **argon, Mach 10, T_w 500 K,
+  T∞ 200 K, a 0.3048 m cylinder**. The campaign is **air**, Mach 5–10, T_w up to 2500 K, T∞ 187–359 K, sharp
+  shapes, and scales from mm to 150 m.
+  - Either narrow the campaign, or run a small validation set first: air at M5 and M10, T_w 500 and 2500 K, one
+    sharp and one blunt shape, at about 3 Kn.
+- **L2 The campaign manifest is stale.** *Resolved 2026-10-30:*
+  - Regenerated with the 10-19 rules.
+  - λ now uses SPARTA's definition (`flow/gas.py`), 7.6% longer than before, so L is 7.6% larger.
+  - Re_L now uses the VSS/Wilke μ.
+  - New columns: AERO-F farfield, cell size, node and partition estimates, and DSMC stage-2/3 upper-bound
+    cost.
+  Original: `campaign.py` RULES changed on 10-19 (`inner_cell_max_L`,
+  `margin_max_L`), after the 10-16 manifest was written. Regenerate it before use.
+- **L3 No AERO-F builder from manifest rows.** *Resolved 2026-10-29 (M21):*
+  `scripts/build_aerof_case.py` / `aerof/case_builder.py`. It covers the air gas model, the per-case
+  Sutherland fit, the recipe decks and the partition rule. Original:
+  - `prep_myshape_case.py` hard-codes argon / Mach 10 / 500 K / 0.3048 m and a 1.64 D farfield.
+  - A general builder needs: the λ-based farfield rule, the recipe decks, an air gas model (γ 1.4) with transport
+    consistent with SPARTA's air VSS, and partition sizing.
+- **L4 Farfield rule is a per-Kn cylinder table, and not monotone** *Resolved 2026-10-29 (M21):
+  max(1.64, min(27.1 Kn, 25), 8 Kn) L, with cell size max(0.05, Kn/20, ff/160) L. It still needs validating
+  on sharp shapes and at Mach 5.* Original: (Kn 1 needs 25 D, more than 8 λ∞ = 7.4 D).
+  Arbitrary Kn and shapes need a continuous rule, for example max(f(Kn)·L, 8 λ∞), with f fitted to 1.64 / 2.5 / 8 /
+  25 at Kn 0.01 / 0.1 / 0.25 / 1. It should be validated on a sharp shape and at Mach 5.
+- **L5 Density contract.** *Targets done 2026-10-29: shape plus log ratio, and `*_abs` coefficients with
+  moments from ρ_cfd. Flux-loss training is left for the model stage.* Original: Implement density-absolute coefficients and the factored log-ratio + shape form with a
+  flux loss computed with n_cfd. Then re-check the figures with n_cfd (currently n_dsmc).
+- **L6 Lee-side base density.** Choose between the NS base as-is (ratios up to 5e5) and a free-molecular/ballistic
+  blended base density gated by Rz or Kn_GLL. This is a methodology decision.
+- **L7 Histogram range.** *Resolved 2026-10-29 (M20): a fixed ±8000 m/s grid with 160 bins, and edge weight
+  gated below 1e-3.* Original note: ±5000 m/s is fixed. Air at Mach 10 with T∞ up to 359 K has U∞ ≈ 3800 m/s and stagnation
+  temperatures of about 7000 K (σ ≈ 1500 m/s), so it will clip. Make the range case-dependent, e.g.
+  U∞ + 5 σ(T_max), and report the edge-bin weight.
+
+**Fix before the run** (code):
+- **L8 Wrap-around stations.** *Resolved 2026-10-29:*
+  - `stations.json` now stores the full `segs`.
+  - `sparta/stations.station_segments()` reads it, or reads old `[first, last]` files wrap-aware.
+  - Used in `aerof/stations.py`, `histo_surface_check.py` and `hermite_convergence.py`.
+  Original: `stations.json` stores only `[first, last]` segments, so a station past index 0 breaks
+  (offset ≠ 0, repeats). Store the full segment list.
+- **L9 Station order.** *Resolved 2026-10-29: `targets.py`, `histo_surface_check.py`,
+  `hermite_convergence.py` and `plot_cfd_vs_dsmc.py` match by station id.* Original: `targets.build` zips stations by position without checking `id`. Match by id.
+- **L10 Wrong masses and gas hard-coding.** *Resolved 2026-10-29:*
+  - `reconstruct/flux.py` now requires `m_spec`; `pipeline.py` passes its legacy 6.36e-26 explicitly.
+  - Gas comes from `flow/gas.py`.
+  - `hermite.py`'s `m_spec` argument is unused.
+  - `stage2.size` defaulting to air is correct.
+  Original note:
+  - `hermite.py` and `reconstruct/flux.py` default to `m_spec = 6.36e-26` (argon is 6.63e-26), and
+    `moments/pipeline.py` relies on that default.
+  - `stage2.size` defaults to the air mass.
+  - Argon is hard-coded in `targets.py` and `aerof/stations.py`.
+- **L11 Cylinder-only diagnostics.** *Resolved 2026-10-29 (helpers in `sparta/stations.py`):*
+  - **Angle:** Φ = −θ_c, the angle about the centroid with 0 facing upstream. It equals the old cylinder
+    angle to 4e-14°.
+  - **Windward:** n·U ≤ 0, i.e. the wall faces the flow; the cylinder shoulders are included as before.
+  - **Corner stations:** flagged (`diag_corner`, `corner`) and reported separately.
+  - **Pitot check:** only on segments whose normal is within 5° of upstream (8 segments on the cylinder).
+    It is skipped for a sharp leading edge with an attached shock.
+  - **Argon:** the figures are unchanged.
+  - **Not changed:** the min-x stagnation statistic in `stage2.size`, which is report-only; flow is always +x
+    and shapes are rotated instead.
+  Original: `diag_angle_deg`, the windward |Φ| ≤ 90 masks, the stagnation band at min-x and
+  the 6-segment pitot check all assume a cylinder. Generalize them (θ_c already exists), and handle corner
+  stations.
+- **L12 Unattended gates.** Stage-2 steadiness is judged by a human, and `stage2.size` has no caller in the
+  pipeline. A long run needs automated pass/fail gates (Cd drift, pitot ratio, Kn_cell, AERO-F residual + drag)
+  and a per-case status ledger.
+- **L13 Stage-3 statistics on the lee side.** The Kn 1 thin set was capped at 150k sampling steps, against the 376k
+  the budget wanted, with 5.3 particles in the emptiest station. Set a policy: minimum particles, maximum steps,
+  or larger lee stations.
+- **L14 `cell_inner_m` mismatch** in `case.json` (6.1 mm recorded vs 4.76 mm actual) is only corrected on one
+  code path.
+
+**Planning:**
+- **L15 Cost.**
+  - **AERO-F:** about 18 min on 240 cores (≈ 70 core-hours) per large-domain case to 1e-7; about 10 core-hours for
+    small domains.
+  - **DSMC:** stage-1 alone is estimated at 24.6 core-hours for all 200 cases, and that is a lower bound.
+    Stage 2/3 are not yet estimated; c179 used 5.5M particles against 4.2M estimated.
+  - Estimate the full campaign before committing.
+- **L16 Storage.** All results are on `$SCRATCH` (90-day purge). Plan archival to Oak or `$GROUP_HOME`, add registry
+  entries, and commit the campaign directories and configs. A large body of work (round-3 scripts, configs,
+  handoffs) is uncommitted.
+- **L17 Never-run study and train/test split.** The M4 wall-gradient (dn) study was never run, so dn is calibrated
+  on run24 only. Also decide whether the 40 repeated shapes are intended, and if so how they're handled in the
+  train/test split.
+- **L18 Cluster fault.** Recurring InfiniBand "Transport retry count exceeded" with remote LID 881 (jobs 49636076,
+  50034394). Whether to report it to SRCC is the user's call.
+- **L20 Station floor too thick on hot walls / unrefined grids.** The floor 3 c̄(T_w)·dt follows the stage-2
+  dt. Proposed fix: keep δ = max(min(0.25 λ, 0.01 L), floor_cells·h_fin) and set the stage-3 dt to
+  min(dt2, δ/(3 c̄_w)), so the time step shrinks instead of the station thickening. *Accepted and implemented
+  2026-10-30 in `scripts/stage3_decks.py`. v08 retest: set `stage3_00_thin_dt`, δ 4.95 mm, dt 1.22 µs, sampling
+  300k steps (budget-capped), on 120 ranks (job 50326556; the one-node job 50325526 was cancelled).*
+  **Result (9.4 min on 120 ranks):** vs SPARTA's surface, % of peak, max / rms:
+  - Γ_in 2.2 / 0.6
+  - Cp 0.96 / 0.26
+  - Cf 3.2 / 1.1
+  - Ch 3.1 / 1.0 with the diffuse-wall closure (13 / 3.8 with the full two-half energy flux)
+
+  At 14.5 mm the figures had been Γ_in 5.0, Cf 6.6, Ch 32.7 / 9.5. **L20 resolved.**
+  - **Notes:** `histo_surface_check.py` now defaults to `--density weight`. The cell-average density is
+    biased once stations are thinner than a cell, and it caused a single-station outlier.
+  - **Cost:** thinner stations mean fewer particles, so the budget hit the 300k-step cap here.
+  - **Energy:** the full two-half energy flux still misses SPARTA's wall value by up to 13% on this
+    2500 K wall. The re-emitted half changes within even a 0.25 λ layer (rotation–translation exchange), so
+    the Ch target should use the incoming half plus the wall closure, which is modality B.
+- **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
+  `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.

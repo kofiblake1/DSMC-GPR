@@ -1,0 +1,95 @@
+"""Per-species stage-3 histograms -> one mass-weighted station distribution (decision M18).
+
+Stage 3 writes one `ave/histo_stations` file per species for a mixture (hist_<sp>.<step>.bin,
+listed with the species masses in stations.json `hist_species`), or one unfiltered file
+(hist.<step>.bin) for a single-species gas. Per station s and species i, with W_i the
+weighted counts (physical molecules summed over samples) and A the station gas area:
+    n_i   = sum(W_i incl. edge bins) / (nsamples A)
+    rho   = sum_i m_i n_i,   n = sum_i n_i,   m_mix = rho / n
+    f_rho = sum_i m_i W_i / sum_i m_i sum(W_i)       (interior bins; the mass-weighted pmf)
+so the mass, momentum and translational-energy fluxes of the mixture are those of a
+single gas of density rho with distribution f_rho:
+    p_nn = rho <v_n^2>,  tau = rho <v_t v_n>_in,  e = -rho/2 <|v|^2 v_n>.
+Its second moment is k T / m_mix per axis (a mass-weighted mix of species Maxwellians at
+one T), so the base Maxwellian uses sigma^2 = k T / m_mix. A single-species gas reduces
+to the previous argon path exactly (m_mix = m, f_rho = the species pmf).
+"""
+
+import json
+import os
+
+import numpy as np
+
+from rarefied.flow import gas as GAS
+from rarefied.io import histo_stations as H
+
+_GRID = ("lo", "hi", "nbins", "nb", "nsamples", "nstations", "step")
+
+
+def species_files(out_dir, meta, case_dir=None):
+    """[(species, mass, prefix)] of a stage-3 output; pre-mixture outputs (no `hist_species`)
+    are one unfiltered file of the case's gas."""
+    if meta.get("hist_species"):
+        return [(h["species"], float(h["mass"]), h["prefix"]) for h in meta["hist_species"]]
+    name = meta.get("gas")
+    if name is None and case_dir is not None and os.path.exists(os.path.join(case_dir, "case_gas.json")):
+        name = json.load(open(os.path.join(case_dir, "case_gas.json")))["gas"]
+    g = GAS.get(name or "argon")
+    if len(g.species) != 1:
+        raise ValueError("%s: gas %s has %d species but stations.json lists no per-species histograms"
+                         % (out_dir, g.name, len(g.species)))
+    sp, m, _ = g.species[0]
+    return [(sp, m, "hist")]
+
+
+class Stations:
+    """The per-species histogram files of one stage-3 output, combined station by station."""
+
+    def __init__(self, out_dir, meta, case_dir=None, step=None):
+        step = meta["sample_steps"][1] if step is None else step
+        self.species = species_files(out_dir, meta, case_dir)
+        self.files = {}
+        for sp, m, pre in self.species:
+            self.files[sp] = H.read(os.path.join(out_dir, "%s.%d.bin" % (pre, step)))
+        hdr0, sts0 = self.files[self.species[0][0]]
+        for sp, _, _ in self.species[1:]:
+            hdr, sts = self.files[sp]
+            bad = [k for k in _GRID if hdr[k] != hdr0[k]]
+            if bad:
+                raise ValueError("species %s histogram differs from %s in %s" % (sp, self.species[0][0], bad))
+            if [s["id"] for s in sts] != [s["id"] for s in sts0]:
+                raise ValueError("species %s histogram has a different station list" % sp)
+        self.hdr = hdr0
+        self.ids = [s["id"] for s in sts0]
+        self.index = {k: i for i, k in enumerate(self.ids)}
+
+    def edge_fractions(self):
+        """{species: {station id: edge-bin weight fraction}}."""
+        nb = self.hdr["nb"]
+        return {sp: {s["id"]: H.edge_fraction(s, nb) for s in self.files[sp][1]} for sp, _, _ in self.species}
+
+    def station(self, sid, area, number_pmf=False):
+        """Mass-weighted pmf (interior bins, sums to 1) and densities of station `sid`; with
+        `number_pmf` also the number-weighted pmf (for number fluxes, e.g. nflux_incident)."""
+        nb, ns = self.hdr["nb"], self.hdr["nsamples"]
+        W = Wn = None
+        n_sp, raw = {}, {}
+        for sp, m, _ in self.species:
+            st = self.files[sp][1][self.index[sid]]
+            n_sp[sp] = st["total_weight"] / (ns * area)
+            raw[sp] = int(st["total_raw"])
+            w = H.dense(st, nb, "weight")[1:-1, 1:-1, 1:-1]
+            if number_pmf:
+                Wn = w.copy() if Wn is None else Wn + w
+            w *= m
+            W = w if W is None else W + w
+        mass = dict((sp, m) for sp, m, _ in self.species)
+        rho = sum(mass[sp] * n_sp[sp] for sp in n_sp)
+        n = sum(n_sp.values())
+        tot = W.sum()
+        pmf = W / tot if tot > 0 else W
+        out = {"pmf": pmf, "rho": rho, "n": n, "m_mix": rho / n if n > 0 else float("nan"),
+               "n_species": n_sp, "raw_species": raw}
+        if number_pmf:
+            out["pmf_number"] = Wn / Wn.sum() if Wn.sum() > 0 else Wn
+        return out

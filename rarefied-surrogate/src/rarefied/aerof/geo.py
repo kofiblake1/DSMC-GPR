@@ -110,11 +110,52 @@ class MeshParams:
     algorithm: int = 6               # 6 = Frontal-Delaunay (better quality)
     optimize: bool = True
 
+    # ---- outer topology -------------------------------------------------
+    # "circle": circular farfield from 4 arcs, unstructured interior sized by
+    #   the Distance+Threshold field. The general-purpose path; isotropic, so
+    #   the near-wall cell is as wide as it is tall.
+    # "ogrid":  fully structured transfinite O-grid from the wall to the
+    #   farfield, radial spacing set by `dn` and `growth`. This is the only way
+    #   to get a wall-normal spacing much finer than the tangential one -- the
+    #   isotropic field cannot express that at all. Required for the Mach-10
+    #   argon cylinder, where Re_c < 1 needs dn = 9.3e-6 m against a 1.2e-3 m
+    #   tangential spacing (a ratio of ~114 at n_surf=256).
+    #
+    # The O-grid maps wall point i to farfield point i at the same angle, which
+    # is exact for a circle but increasingly skewed as the shape departs from
+    # one. It is therefore the *cylinder* path; general Bezier shapes stay on
+    # "circle". Deliberately not generalised.
+    farfield_topology: str = "circle"
+
+    n_radial: int = 0                # radial cells (ogrid only)
+    dn: float = 0.0                  # first-cell height in metres (ogrid only)
+    # Radial growth ratio. 0 => solve for it from dn, n_radial and the span, so
+    # that `dn` is honoured exactly and the last cell lands on the farfield.
+    growth: float = 0.0
+
     # Override D instead of deriving it from the polygon's enclosed area. The
     # discrete polygon under-measures the area it approximates (a 300-gon on a
     # 1 m circle gives D = 0.99996), so for reference cases with an exact known
     # size set this explicitly and keep the derived lengths clean.
     reference_diameter: float = 0.0   # 0 => derive from the enclosed area
+
+    # ---- "extrude" topology only (hybrid BL mesh, see blmesh.py) ---------
+    # Here `dn` is the first BL cell height [m] and `growth` the layer-to-layer
+    # ratio (default 1.05). The BL block is grown until its total thickness
+    # reaches bl_thickness_factor * D, capped at half the tightest concave
+    # radius so offsets cannot collide. Beyond it, the isotropic region is held
+    # at the BL-edge spacing (outer_size_factor * D; 0 = median BL-edge
+    # spacing) out to refine_dist_factor * D, to capture the shock layer. It
+    # then grades at `growth_rate` up to size_max_factor * D.
+    bl_thickness_factor: float = 0.05
+    bl_smooth_max: int = 8           # max Laplacian passes on marching normals
+    outer_size_factor: float = 0.0
+    refine_dist_factor: float = 0.25
+    # Optional axis-aligned refinement box for the extruded (blmesh) outer mesh: (x0, x1, y0, y1, f) with the
+    # bounds in units of D and f the size factor applied inside it (0.5 = half the local size). Empty = off.
+    # The boundary-layer block marched off the wall is not affected (its spacing is the wall's).
+    # 8 entries (x0, x1, y0, y1, f, h0, r0, s): in-box target f*(h0 + s*(r - r0)), h0 and r0 in D (blmesh docstring).
+    refine_box: tuple = ()
 
     def resolve(self, curve):
         """Concrete lengths for a specific curve."""
@@ -154,6 +195,74 @@ class MeshParams:
             # do not have to re-derive the orientation.
             "plane_axes": (0, 1) if self.extrude_axis == "z" else (0, 2),
             "extrude_axis_index": 2 if self.extrude_axis == "z" else 1,
+            "farfield_topology": self.farfield_topology,
+        }
+
+    def resolve_ogrid(self, curve, farfield_radius):
+        """Radial spacing for the O-grid. Returns None for the circle topology.
+
+        `dn` is treated as the fixed quantity and `growth` is solved for, so the
+        first-cell height is honoured exactly -- that is what makes it usable as
+        the dial in M4's wall-gradient convergence study. Specifying `growth`
+        explicitly instead makes `dn` the derived quantity.
+        """
+        if self.farfield_topology != "ogrid":
+            return None
+        if self.n_radial < 1:
+            raise ValueError("farfield_topology='ogrid' requires n_radial >= 1")
+
+        # Radial span: farfield radius minus the wall's own radius. For a
+        # non-circular shape the span varies with angle; the mean is used for
+        # the progression, which is another reason the O-grid is the circle path.
+        r_wall = float(np.mean(np.linalg.norm(curve, axis=1)))
+        span = farfield_radius - r_wall
+        if span <= 0.0:
+            raise ValueError("farfield radius %g is inside the shape (mean wall "
+                             "radius %g)" % (farfield_radius, r_wall))
+
+        n = self.n_radial
+        if self.growth > 0.0:
+            growth = self.growth
+            dn = span * (growth - 1.0) / (growth ** n - 1.0) if growth != 1.0 \
+                else span / n
+        elif self.dn > 0.0:
+            dn = self.dn
+            if abs(dn * n - span) / span < 1e-12:
+                growth = 1.0
+            else:
+                # sum_{k=0}^{n-1} dn*g^k = span. Monotonic in g, so bisect.
+                def resid(gr):
+                    return dn * (gr ** n - 1.0) / (gr - 1.0) - span
+                lo, hi = 1.0 + 1e-12, 4.0
+                if resid(hi) < 0.0:
+                    raise ValueError(
+                        "cannot span %g m in %d cells starting from dn=%g; "
+                        "increase n_radial or dn" % (span, n, dn))
+                for _ in range(200):
+                    mid = 0.5 * (lo + hi)
+                    if resid(mid) < 0.0:
+                        lo = mid
+                    else:
+                        hi = mid
+                growth = 0.5 * (lo + hi)
+        else:
+            raise ValueError("farfield_topology='ogrid' requires dn or growth")
+
+        return {
+            "n_radial": n,
+            "dn": dn,
+            "growth": growth,
+            "radial_span": span,
+            "mean_wall_radius": r_wall,
+            "last_cell": dn * growth ** (n - 1),
+            # gmsh's Progression applies the ratio between successive intervals
+            # on the transfinite curve, so it is the same `growth`.
+            "n_radial_nodes": n + 1,
+            # Quads in the 2D plane, for comparison against a reference grid
+            # (Lofthouse used 32768). Each becomes 2 triangles, and each
+            # triangle prism becomes 3 tets -- both forced, see write_geo.
+            "cells_2d": len(curve) * n,
+            "tets_estimate": len(curve) * n * 6,
         }
 
 
@@ -237,62 +346,164 @@ def write_geo(path, curve, params=None):
     a("Transfinite Curve {%d:%d} = 2;" % (l_shape[0], l_shape[-1]))
     a("Curve Loop(1) = {%d:%d};" % (l_shape[0], l_shape[-1]))
     a("")
-    a("// ---- farfield circle ----")
-    a("Point(%d) = {%.17g, %.17g, %.17g};" % ((p_ctr,) + xyz(0.0, 0.0)))
-    a("Point(%d) = {%.17g, %.17g, %.17g};" % ((p_far[0],) + xyz(R, 0.0)))
-    a("Point(%d) = {%.17g, %.17g, %.17g};" % ((p_far[1],) + xyz(0.0, R)))
-    a("Point(%d) = {%.17g, %.17g, %.17g};" % ((p_far[2],) + xyz(-R, 0.0)))
-    a("Point(%d) = {%.17g, %.17g, %.17g};" % ((p_far[3],) + xyz(0.0, -R)))
-    for i in range(4):
-        a("Circle(%d) = {%d, %d, %d};" % (
-            l_far[i], p_far[i], p_ctr, p_far[(i + 1) % 4]))
-    a("Curve Loop(2) = {%d, %d, %d, %d};" % tuple(l_far))
-    a("")
-    a("// outer loop first, shape as a hole")
-    a("Plane Surface(1) = {2, 1};")
-    a("")
-    a("// ---- size field: fine at the wall, ramping outward ----")
-    a("Field[1] = Distance;")
-    a("Field[1].CurvesList = {%d:%d};" % (l_shape[0], l_shape[-1]))
-    a("Field[1].Sampling = 3;")
-    a("Field[2] = Threshold;")
-    a("Field[2].InField = 1;")
-    a("Field[2].SizeMin = %.17g;" % g["size_min"])
-    a("Field[2].SizeMax = %.17g;" % g["size_max"])
-    a("Field[2].DistMin = 0.0;")
-    a("Field[2].DistMax = %.17g;" % g["dist_max"])
-    a("Background Field = 2;")
-    a("")
-    a("// The field is the only size source; otherwise gmsh propagates the")
-    a("// fine wall spacing outward and the element count explodes.")
-    a("Mesh.MeshSizeExtendFromBoundary = 0;")
-    a("Mesh.MeshSizeFromPoints = 0;")
-    a("Mesh.MeshSizeFromCurvature = 0;")
-    a("Mesh.Algorithm = %d;" % params.algorithm)
+
+    og = params.resolve_ogrid(curve, R)
+    if og is not None:
+        g["ogrid"] = og
+        # ---- structured O-grid --------------------------------------------
+        # Farfield points sit at the SAME angles as the wall points, so radial
+        # lines are truly radial for a circle. n_surf laterals, not 4 arcs.
+        p_far_o = [n + 1 + i for i in range(n)]          # n+1 .. 2n
+        l_far_o = [n + 1 + i for i in range(n)]          # farfield arcs
+        l_rad = [2 * n + 1 + i for i in range(n)]        # radial lines
+        ang = np.arctan2(curve[:, 1], curve[:, 0])
+
+        a("// ---- farfield ring, one point per wall point (O-grid) ----")
+        for i in range(n):
+            u, v = R * np.cos(ang[i]), R * np.sin(ang[i])
+            a("Point(%d) = {%.17g, %.17g, %.17g};" % ((p_far_o[i],) + xyz(u, v)))
+        a("")
+        for i in range(n):
+            a("Line(%d) = {%d, %d};" % (l_far_o[i], p_far_o[i],
+                                        p_far_o[(i + 1) % n]))
+        a("")
+        a("// radial lines: wall_i -> farfield_i")
+        for i in range(n):
+            a("Line(%d) = {%d, %d};" % (l_rad[i], p_shape[i], p_far_o[i]))
+        a("")
+        a("// Progression makes dn EXACT rather than requested: this is what")
+        a("// lets dn be the dial in M4's wall-gradient convergence study.")
+        a("Transfinite Curve {%d:%d} = %d Using Progression %.17g;"
+          % (l_rad[0], l_rad[-1], og["n_radial_nodes"], og["growth"]))
+        a("Transfinite Curve {%d:%d} = 2;" % (l_far_o[0], l_far_o[-1]))
+        a("")
+        # A closed ring cannot be a single transfinite surface (transfinite
+        # needs 3-4 corners), so split it into sectors. The seams are internal
+        # and conformal automatically because every radial line carries the
+        # same node count.
+        n_sec = 4
+        if n % n_sec:
+            raise ValueError("n_surf=%d must be divisible by %d for the O-grid "
+                             "sector split" % (n, n_sec))
+        per_sec = n // n_sec
+        a("// ring split into %d transfinite sectors (a ring has no 4 corners)"
+          % n_sec)
+        surf_ids = []
+        for s in range(n_sec):
+            i0 = s * per_sec
+            i1 = i0 + per_sec                       # exclusive; wraps at n
+            sid = 100 + s
+            surf_ids.append(sid)
+            wall_seg = [l_shape[(i0 + k) % n] for k in range(per_sec)]
+            far_seg = [l_far_o[(i0 + k) % n] for k in range(per_sec)]
+            # Loop: wall arc forward, radial out at the end, farfield arc back,
+            # radial in at the start.
+            parts = ["%d" % c for c in wall_seg]
+            parts += ["%d" % l_rad[i1 % n]]
+            parts += ["-%d" % c for c in reversed(far_seg)]
+            parts += ["-%d" % l_rad[i0]]
+            a("Curve Loop(%d) = {%s};" % (sid, ", ".join(parts)))
+            a("Plane Surface(%d) = {%d};" % (sid, sid))
+            a("Transfinite Surface {%d} = {%d, %d, %d, %d};"
+              % (sid, p_shape[i0], p_shape[i1 % n],
+                 p_far_o[i1 % n], p_far_o[i0]))
+        a("")
+        a("// No Recombine: each structured quad splits into 2 triangles, so")
+        a("// gmsh2top's type-2/4-only restriction holds by construction.")
+        a("Mesh.Algorithm = %d;" % params.algorithm)
+        g["ogrid_surface_ids"] = surf_ids
+        g["ogrid_farfield_lines"] = [l_far_o[0], l_far_o[-1]]
+    else:
+        a("// ---- farfield circle ----")
+        a("Point(%d) = {%.17g, %.17g, %.17g};" % ((p_ctr,) + xyz(0.0, 0.0)))
+        a("Point(%d) = {%.17g, %.17g, %.17g};" % ((p_far[0],) + xyz(R, 0.0)))
+        a("Point(%d) = {%.17g, %.17g, %.17g};" % ((p_far[1],) + xyz(0.0, R)))
+        a("Point(%d) = {%.17g, %.17g, %.17g};" % ((p_far[2],) + xyz(-R, 0.0)))
+        a("Point(%d) = {%.17g, %.17g, %.17g};" % ((p_far[3],) + xyz(0.0, -R)))
+        for i in range(4):
+            a("Circle(%d) = {%d, %d, %d};" % (
+                l_far[i], p_far[i], p_ctr, p_far[(i + 1) % 4]))
+        a("Curve Loop(2) = {%d, %d, %d, %d};" % tuple(l_far))
+        a("")
+        a("// outer loop first, shape as a hole")
+        a("Plane Surface(1) = {2, 1};")
+        a("")
+        a("// ---- size field: fine at the wall, ramping outward ----")
+        a("Field[1] = Distance;")
+        a("Field[1].CurvesList = {%d:%d};" % (l_shape[0], l_shape[-1]))
+        a("Field[1].Sampling = 3;")
+        a("Field[2] = Threshold;")
+        a("Field[2].InField = 1;")
+        a("Field[2].SizeMin = %.17g;" % g["size_min"])
+        a("Field[2].SizeMax = %.17g;" % g["size_max"])
+        a("Field[2].DistMin = 0.0;")
+        a("Field[2].DistMax = %.17g;" % g["dist_max"])
+        a("Background Field = 2;")
+        a("")
+        a("// The field is the only size source; otherwise gmsh propagates the")
+        a("// fine wall spacing outward and the element count explodes.")
+        a("Mesh.MeshSizeExtendFromBoundary = 0;")
+        a("Mesh.MeshSizeFromPoints = 0;")
+        a("Mesh.MeshSizeFromCurvature = 0;")
+        a("Mesh.Algorithm = %d;" % params.algorithm)
     a("Mesh.ElementOrder = 1;")
     a("Mesh.Optimize = %d;" % (1 if params.optimize else 0))
     a("Mesh.MshFileVersion = 2.2;  // gmsh2top cannot read 4.1")
     a("")
     a("// ---- extrude one layer in +%s (no Recombine => tetrahedra) ----"
       % g["extrude_axis"])
-    a("out[] = Extrude {%s} { Surface{1}; Layers{1}; };" % ext)
-    a("")
-    # Extrude returns: out[0] = top surface, out[1] = volume, then one lateral
-    # surface per boundary curve in the order the curve loops were declared on
-    # Plane Surface(1) -- here loop 2 (4 farfield arcs) then loop 1 (n lines).
-    # This ordering is ASSUMED; quality.py verifies it by comparing each
-    # group's area against its analytic value and fails loudly if it is wrong.
-    i_far0, i_far1 = 2, 5
-    i_wall0, i_wall1 = 6, 6 + n - 1
-    a("// out[0] = top surface, out[1] = volume, out[2:] = lateral surfaces")
-    a("// lateral order follows Plane Surface(1) = {2, 1}: farfield then shape")
-    a("Physical Surface(\"%s\", %d) = {out[{%d:%d}]};" % (
-        GROUP_WALL[0], GROUP_WALL[1], i_wall0, i_wall1))
-    a("Physical Surface(\"%s\", %d) = {out[{%d:%d}]};" % (
-        GROUP_FARFIELD[0], GROUP_FARFIELD[1], i_far0, i_far1))
-    a("Physical Surface(\"%s\", %d) = {1};" % (GROUP_SIDE_LO[0], GROUP_SIDE_LO[1]))
-    a("Physical Surface(\"%s\", %d) = {out[0]};" % (GROUP_SIDE_HI[0], GROUP_SIDE_HI[1]))
-    a("Physical Volume(\"%s\", %d) = {out[1]};" % (GROUP_VOLUME[0], GROUP_VOLUME[1]))
+
+    if og is not None:
+        # Extruding sector-by-sector keeps each sector's Extrude return list
+        # short and individually indexable. Per sector, the boundary curve
+        # order matches its Curve Loop: per_sec wall lines, 1 radial, per_sec
+        # farfield lines (reversed), 1 radial. Radial laterals are INTERNAL
+        # sector seams and belong to no physical group.
+        a("// one Extrude per sector; radial laterals are internal seams")
+        vols, tops, walls, fars = [], [], [], []
+        for s, sid in enumerate(surf_ids):
+            v = "o%d" % s
+            a("%s[] = Extrude {%s} { Surface{%d}; Layers{1}; };" % (v, ext, sid))
+            tops.append("%s[0]" % v)
+            vols.append("%s[1]" % v)
+            # laterals start at index 2, in Curve Loop order
+            walls.append("%s[{2:%d}]" % (v, 2 + per_sec - 1))
+            fars.append("%s[{%d:%d}]" % (v, 2 + per_sec + 1,
+                                         2 + per_sec + 1 + per_sec - 1))
+        a("")
+        a("Physical Surface(\"%s\", %d) = {%s};"
+          % (GROUP_WALL[0], GROUP_WALL[1], ", ".join(walls)))
+        a("Physical Surface(\"%s\", %d) = {%s};"
+          % (GROUP_FARFIELD[0], GROUP_FARFIELD[1], ", ".join(fars)))
+        a("Physical Surface(\"%s\", %d) = {%s};"
+          % (GROUP_SIDE_LO[0], GROUP_SIDE_LO[1],
+             ", ".join(str(x) for x in surf_ids)))
+        a("Physical Surface(\"%s\", %d) = {%s};"
+          % (GROUP_SIDE_HI[0], GROUP_SIDE_HI[1], ", ".join(tops)))
+        a("Physical Volume(\"%s\", %d) = {%s};"
+          % (GROUP_VOLUME[0], GROUP_VOLUME[1], ", ".join(vols)))
+    else:
+        a("out[] = Extrude {%s} { Surface{1}; Layers{1}; };" % ext)
+        a("")
+        # Extrude returns: out[0] = top surface, out[1] = volume, then one
+        # lateral surface per boundary curve in the order the curve loops were
+        # declared on Plane Surface(1) -- here loop 2 (4 farfield arcs) then
+        # loop 1 (n lines). This ordering is ASSUMED; quality.py verifies it by
+        # comparing each group's area against its analytic value.
+        i_far0, i_far1 = 2, 5
+        i_wall0, i_wall1 = 6, 6 + n - 1
+        a("// out[0] = top surface, out[1] = volume, out[2:] = lateral surfaces")
+        a("// lateral order follows Plane Surface(1) = {2, 1}: farfield then shape")
+        a("Physical Surface(\"%s\", %d) = {out[{%d:%d}]};" % (
+            GROUP_WALL[0], GROUP_WALL[1], i_wall0, i_wall1))
+        a("Physical Surface(\"%s\", %d) = {out[{%d:%d}]};" % (
+            GROUP_FARFIELD[0], GROUP_FARFIELD[1], i_far0, i_far1))
+        a("Physical Surface(\"%s\", %d) = {1};"
+          % (GROUP_SIDE_LO[0], GROUP_SIDE_LO[1]))
+        a("Physical Surface(\"%s\", %d) = {out[0]};"
+          % (GROUP_SIDE_HI[0], GROUP_SIDE_HI[1]))
+        a("Physical Volume(\"%s\", %d) = {out[1]};"
+          % (GROUP_VOLUME[0], GROUP_VOLUME[1]))
     a("")
 
     with open(path, "w") as f:
@@ -303,13 +514,14 @@ def write_geo(path, curve, params=None):
     return g
 
 
-def run_gmsh(geo_path, msh_path, log_path=None, timeout=3600):
+def run_gmsh(geo_path, msh_path, log_path=None, timeout=3600, dim=3):
     """Mesh a .geo into MSH 2.2 by invoking the gmsh CLI in its own module env.
 
     gmsh is never imported into this process: gmsh/4.10.1 forces gcc/10.1.0,
-    which breaks the py312 numpy stack this pipeline runs on.
+    which breaks the py312 numpy stack this pipeline runs on. `dim` is the
+    mesh dimension (3 for the fluid volume, 2 for the structural strip).
     """
-    cmd = [GMSH_WRAPPER, "-3", geo_path, "-format", "msh2", "-o", msh_path]
+    cmd = [GMSH_WRAPPER, "-%d" % dim, geo_path, "-format", "msh2", "-o", msh_path]
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True, timeout=timeout)
     if log_path:

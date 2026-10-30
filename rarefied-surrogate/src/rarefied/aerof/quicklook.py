@@ -35,20 +35,33 @@ def render_png(path, mesh, curve, resolved, title=""):
     cl = np.vstack((curve, curve[:1]))
     lab = ["xyz"[i] for i in resolved.get("plane_axes", (0, 2))]
 
-    fig, axes = plt.subplots(1, 3, figsize=(16.5, 5.6))
-    spans = [(R * 1.05, "full domain (R = %.3g)" % R),
-             (D * 2.0, "near field (2 D)"),
-             (D * 0.75, "wall (0.75 D)")]
+    spans = [(R * 1.05, "full domain (R = %.3g)" % R, (0.0, 0.0)),
+             (D * 2.0, "near field (2 D)", (0.0, 0.0)),
+             (D * 0.75, "wall (0.75 D)", (0.0, 0.0))]
+    bl = resolved.get("bl")
+    if bl is not None:
+        # Boundary-layer close-ups on the most upstream and downstream wall
+        # points, where the curvature (and so the offset) is most demanding.
+        h = 1.5 * bl["thickness"]
+        for j, lab_ in ((int(np.argmin(curve[:, 0])), "upstream"),
+                        (int(np.argmax(curve[:, 0])), "downstream")):
+            spans.append((h, "BL, %s point (%.3g m)" % (lab_, 2 * h),
+                          tuple(curve[j])))
+    fig, axes = plt.subplots(1, len(spans), figsize=(5.5 * len(spans), 5.6))
 
-    for ax, (half, label) in zip(axes, spans):
-        keep = np.all(np.abs(tri2d).max(axis=1) < half * 1.6, axis=1)
+    for ax, (half, label, ctr) in zip(axes, spans):
+        cx, cy = ctr
+        rel = tri2d - np.asarray(ctr)
+        keep = np.all(np.abs(rel).max(axis=1) < half * 1.6, axis=1)
         sub = tri2d[keep] if keep.any() else tri2d
         lw = 0.08 if half > D * 5 else (0.25 if half > D else 0.5)
+        if half < 0.2 * D:
+            lw = 0.3
         ax.add_collection(LineCollection(_edges_of(sub), linewidths=lw,
                                          colors="0.45", zorder=1))
         ax.plot(cl[:, 0], cl[:, 1], "-", color="crimson", lw=1.4, zorder=3)
-        ax.set_xlim(-half, half)
-        ax.set_ylim(-half, half)
+        ax.set_xlim(cx - half, cx + half)
+        ax.set_ylim(cy - half, cy + half)
         ax.set_aspect("equal")
         ax.set_title(label, fontsize=10)
         ax.set_xlabel("%s [m]" % lab[0])

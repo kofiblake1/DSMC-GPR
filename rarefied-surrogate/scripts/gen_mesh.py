@@ -29,6 +29,7 @@ from rarefied.geometry import curves
 from rarefied.aerof import geo
 from rarefied.aerof import pipeline
 from rarefied.aerof import shapes_bridge
+from rarefied.aerof import structtop
 
 
 def load_case(path):
@@ -47,6 +48,8 @@ def load_case(path):
     g = cfg.get("geometry", {}) or {}
     m = cfg.get("mesh", {}) or {}
     p = cfg.get("partition", {}) or {}
+    s = cfg.get("struct_top", {}) or {}
+    fl = cfg.get("flow", {}) or {}
     for src, key, dest in (
         (g, "source", "shape"), (g, "diameter", "diameter"),
         (g, "n_surf", "n_surf"), (g, "n_station", "n_station"),
@@ -58,7 +61,13 @@ def load_case(path):
         (m, "thickness_factor", "thickness_factor"),
         (m, "extrude_axis", "extrude_axis"),
         (m, "algorithm", "algorithm"), (m, "optimize", "optimize"),
+        (m, "farfield_topology", "farfield_topology"),
+        (m, "n_radial", "n_radial"), (m, "dn", "dn"), (m, "growth", "growth"),
         (p, "nparts", "nparts"),
+        (s, "enabled", "struct_top"), (s, "n_wall", "struct_n_wall"),
+        (s, "z_margin_factor", "struct_z_margin_factor"),
+        (s, "ref_length", "struct_ref_length"),
+        (fl, "alpha", "alpha"), (fl, "beta", "beta"),
     ):
         if key in src:
             flat[dest] = src[key]
@@ -99,6 +108,17 @@ def main(argv=None):
                          "back to perimeter/n_surf")
     ap.add_argument("--reference-diameter", type=float, default=None,
                     help="pin D instead of deriving it from enclosed area")
+    ap.add_argument("--farfield-topology", choices=("circle", "ogrid"),
+                    default="circle",
+                    help="ogrid: structured transfinite O-grid wall->farfield, "
+                         "the only way to get dn much finer than the tangential "
+                         "spacing (needed for the argon cylinder)")
+    ap.add_argument("--n-radial", type=int, default=0, help="ogrid radial cells")
+    ap.add_argument("--dn", type=float, default=0.0,
+                    help="ogrid first-cell height [m]; growth is solved for so "
+                         "this is honoured exactly")
+    ap.add_argument("--growth", type=float, default=0.0,
+                    help="ogrid radial growth ratio; overrides --dn")
     ap.add_argument("--algorithm", type=int, default=6)
     ap.add_argument("--optimize", action="store_true", default=True)
     ap.add_argument("--nparts", type=int, default=4,
@@ -118,6 +138,26 @@ def main(argv=None):
     ap.add_argument("--metis-gtype", default=None, choices=(None, "dual", "nodal"))
     ap.add_argument("--no-png", action="store_true")
     ap.add_argument("--no-vtu", action="store_true")
+    ap.add_argument("--no-struct-top", dest="struct_top", action="store_false",
+                    default=True,
+                    help="skip the structural .top (AERO-F TriangleSet)")
+    ap.add_argument("--struct-n-wall", type=int, default=0,
+                    help="structural wall segments; 0 (default) = every wall "
+                         "node, needed for AERO-F's Hybrid ABL profile. Else "
+                         "snapped to a divisor of n_surf")
+    ap.add_argument("--struct-z-margin-factor", type=float, default=0.0,
+                    help="extend the strip past each side plane by this "
+                         "fraction of the extrusion thickness")
+    ap.add_argument("--struct-ref-length", type=float, default=None,
+                    help="AERO-F ReferenceState.Length; if not 1 also write "
+                         "<name>_struct_nd.top (coords / length), which is the "
+                         "file AERO-F needs. Default: the circle diameter "
+                         "(what fluidfile.py writes), else 1")
+    ap.add_argument("--alpha", type=float, default=0.0,
+                    help="freestream angle of attack [deg] (AERO-F Alpha); "
+                         "sets the leading-edge direction")
+    ap.add_argument("--beta", type=float, default=0.0,
+                    help="freestream sideslip [deg] (AERO-F Beta)")
 
     # Two-pass parse so an explicit flag beats the config file: parse once to
     # find --case, fold its values in as defaults, then re-parse.
@@ -145,6 +185,10 @@ def main(argv=None):
         ref_d = 0.0                                # derive from enclosed area
     if args.reference_diameter is not None:
         ref_d = args.reference_diameter
+    # fluidfile.py writes ReferenceState.Length = geometry.diameter (else 1).
+    struct_ref_length = args.struct_ref_length
+    if struct_ref_length is None:
+        struct_ref_length = args.diameter if args.shape == "circle" else 1.0
 
     params = geo.MeshParams(
         farfield_factor=args.farfield_factor,
@@ -157,6 +201,10 @@ def main(argv=None):
         n_station=args.n_station,
         algorithm=args.algorithm,
         optimize=args.optimize,
+        farfield_topology=args.farfield_topology,
+        n_radial=args.n_radial,
+        dn=args.dn,
+        growth=args.growth,
     )
     if pre.case:
         provenance = dict(provenance, case_file=os.path.abspath(pre.case),
@@ -165,6 +213,11 @@ def main(argv=None):
     rec = pipeline.run_case(name, curve, outdir, args.n_surf, params=params,
                             nparts=args.nparts, make_png=not args.no_png,
                             make_vtu=not args.no_vtu, metis_gtype=args.metis_gtype,
+                            struct_top=args.struct_top,
+                            struct_n_wall=args.struct_n_wall,
+                            struct_z_margin_factor=args.struct_z_margin_factor,
+                            flow_dir=structtop.flow_direction(args.alpha, args.beta),
+                            struct_ref_length=struct_ref_length,
                             provenance=dict(provenance, shape=args.shape,
                                             seed=args.seed))
 
@@ -182,6 +235,19 @@ def main(argv=None):
         print("sower bc codes   %s" % json.dumps(rec["sower"]["bc_codes"]))
         print("sower files      %s"
               % [os.path.basename(f) for f in rec["sower"]["files"]])
+    if rec.get("struct_top"):
+        st = rec["struct_top"]
+        le = rec["leading_edge"]
+        print("struct top       %s  (%d nodes, %d tris, %d wall segments, "
+              "sagitta %.3g)" % (os.path.basename(rec["files"]["struct_top"]),
+                                 st["n_nodes"], st["n_tris"], st["n_wall"],
+                                 st["sagitta"]))
+        print("leading edge     node %d  (x, y, z) = (%.10g, %.10g, %.10g)"
+              % ((le["struct_node_id"],) + tuple(v + 0.0 for v in le["xyz"])))
+        if rec["files"].get("struct_top_nd"):
+            print("struct top (nd)  %s  (coords / %g -- use this one in AERO-F)"
+                  % (os.path.basename(rec["files"]["struct_top_nd"]),
+                     st["ref_length"]))
     print("timings          %s" % json.dumps(rec["timings"]))
     print()
     if rec["ok"]:

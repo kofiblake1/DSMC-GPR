@@ -14,11 +14,13 @@ import traceback
 import numpy as np
 
 from rarefied.geometry import curves as _curves
+from rarefied.aerof import blmesh as _blmesh
 from rarefied.aerof import geo as _geo
 from rarefied.aerof import mshio as _mshio
 from rarefied.aerof import partition as _partition
 from rarefied.aerof import quality as _quality
 from rarefied.aerof import quicklook as _quicklook
+from rarefied.aerof import structtop as _structtop
 from rarefied.aerof import topfile as _topfile
 
 
@@ -27,6 +29,7 @@ class Stage:
     MESH = "mesh"
     QUALITY = "quality"
     TOP = "top"
+    STRUCT = "struct"
     PARTITION = "partition"
     SOWER = "sower"
     ARTEFACTS = "artefacts"
@@ -45,12 +48,26 @@ def _jsonable(o):
 
 
 def run_case(name, curve, outdir, n_surf, params=None, nparts=4,
-             make_png=True, make_vtu=True, metis_gtype=None, provenance=None):
+             make_png=True, make_vtu=True, metis_gtype=None, provenance=None,
+             struct_top=True, struct_n_wall=0, struct_z_margin_factor=0.0,
+             flow_dir=None, struct_ref_length=1.0, resample_curve=True,
+             min_seg_frac=1e-4, min_concave_radius=None, nthreads=1):
     """Carry one curve through the whole mesh pipeline.
 
     Returns a record dict with `ok`, `failed_stage`, timings and every metric
     gathered along the way. Raises nothing: failures are recorded, because in
     a dataset sweep one bad shape must not stop the run.
+
+    `struct_top` adds a structural .top of the wall (every wall node, or
+    about `struct_n_wall` segments if > 0) for AERO-F's TriangleSet inputs,
+    plus the leading-edge node along `flow_dir` (default +x); see structtop.
+    `struct_ref_length` is AERO-F's ReferenceState.Length: if not 1, a
+    nondimensional `_struct_nd.top` is written too (TriangleSets are unscaled).
+
+    `resample_curve=False` keeps the input wall spacing (graded sources such as
+    my_shapes). With `params.farfield_topology == "extrude"` the mesh comes
+    from blmesh (hybrid BL extrusion) instead of a single gmsh .geo;
+    `min_concave_radius` [m] caps the BL thickness there.
     """
     os.makedirs(outdir, exist_ok=True)
     rec = {"name": name, "outdir": outdir, "ok": False, "failed_stage": None,
@@ -66,7 +83,9 @@ def run_case(name, curve, outdir, n_surf, params=None, nparts=4,
         # -- curve ----------------------------------------------------------
         t0 = time.time()
         stage = Stage.CURVE
-        curve, cmetrics = _curves.prepare(curve, n_surf)
+        curve, cmetrics = _curves.prepare(curve, n_surf,
+                                          resample_curve=resample_curve,
+                                          min_seg_frac=min_seg_frac)
         rec["curve"] = cmetrics
         # Column labels follow the configured orientation rather than being
         # hard-coded, so the artifact is self-describing.
@@ -81,7 +100,13 @@ def run_case(name, curve, outdir, n_surf, params=None, nparts=4,
         # -- geometry + mesh ------------------------------------------------
         t0 = time.time()
         stage = Stage.MESH
-        resolved = _geo.write_geo(stem + ".geo", curve, params or _geo.MeshParams())
+        params = params or _geo.MeshParams()
+        if params.farfield_topology == "extrude":
+            resolved = _blmesh.build(stem, curve, params,
+                                     min_concave_radius=min_concave_radius,
+                                     nthreads=nthreads)
+        else:
+            resolved = _geo.write_geo(stem + ".geo", curve, params)
         rec["geometry"] = {k: v for k, v in resolved.items() if k != "params"}
         # Shared surface stations (M6): indices into the wall curve, hence
         # exact mesh nodes. The on-disk manifest format is still open (see
@@ -91,9 +116,14 @@ def run_case(name, curve, outdir, n_surf, params=None, nparts=4,
         rec["stations"] = {"n": int(len(st)), "indices": st.tolist(),
                            "origin": "+x ray from area centroid, clockwise (M13)"}
         rec["mesh_params"] = resolved["params"]
-        gm = _geo.run_gmsh(stem + ".geo", stem + ".msh", stem + ".gmsh.log")
-        rec["gmsh_warnings"] = gm["warnings"]
-        rec["files"]["geo"] = stem + ".geo"
+        if params.farfield_topology == "extrude":
+            rec["gmsh_warnings"] = resolved.pop("gmsh_warnings")
+            rec["bl"] = resolved["bl"]
+            rec["geometry"] = {k: v for k, v in resolved.items() if k != "params"}
+        else:
+            gm = _geo.run_gmsh(stem + ".geo", stem + ".msh", stem + ".gmsh.log")
+            rec["gmsh_warnings"] = gm["warnings"]
+        rec["files"]["geo"] = resolved.get("geo_file", stem + ".geo")
         rec["files"]["msh"] = stem + ".msh"
         _time(stage, t0)
 
@@ -130,6 +160,25 @@ def run_case(name, curve, outdir, n_surf, params=None, nparts=4,
             rec["failed_stage"] = Stage.TOP
             return _finish(rec, stem, t_start)
         _time(stage, t0)
+
+        # -- structural strip (AERO-F TriangleSet) ---------------------------
+        if struct_top:
+            t0 = time.time()
+            stage = Stage.STRUCT
+            wall = mesh.nodes[mesh.nodes_of_group(_geo.GROUP_WALL[0])]
+            info, sfiles, sprobs, snotes = _structtop.run(
+                stem, name, curve, resolved, wall, n_wall=struct_n_wall,
+                z_margin_factor=struct_z_margin_factor, flow_dir=flow_dir,
+                make_vtu=make_vtu, ref_length=struct_ref_length)
+            rec["leading_edge"] = info.pop("leading_edge")
+            rec["struct_top"] = info
+            rec["files"].update(sfiles)
+            rec["notes"] += snotes
+            if sprobs:
+                rec["problems"] += sprobs
+                rec["failed_stage"] = Stage.STRUCT
+                return _finish(rec, stem, t_start)
+            _time(stage, t0)
 
         # -- partition ------------------------------------------------------
         t0 = time.time()

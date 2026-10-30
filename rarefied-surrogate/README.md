@@ -1,5 +1,9 @@
 # rarefied-surrogate
 
+> **Current status (2026-10-29):** final AERO-F/DSMC recipes, stations, targets, the experiment log, campaign status and
+> open loose ends are consolidated in `docs/handoffs/data_generation_readiness.md`; decisions in
+> `docs/decisions/DECISIONS.md` section D. Parts of this file predate them (listed in the readiness doc §1).
+
 **A DSMC-informed Gaussian Process surrogate for surface fluxes in rarefied external flow.**
 
 Given an object in a rarefied hypersonic flow, this project predicts the near-wall

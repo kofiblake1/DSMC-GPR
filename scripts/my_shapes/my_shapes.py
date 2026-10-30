@@ -12,6 +12,7 @@ Families
   naca4       m, p, t           (round LE already; TE corner rounded)
   biconvex    t                 (LE + TE corners rounded)
   diamond     t, x_max          (4 corners rounded)
+  diamond_sharp t, x_max        (4 corners kept exactly sharp; polygon, no spline)
   ellipse     t (=b/a)          (C-infinity, no corners)
   superellipse t, n (even)      (C-infinity, no corners)
   fourier_blob amps, phases, t  (C-infinity, generally non-convex "bean" blobs)
@@ -66,6 +67,12 @@ def diamond(t=0.08, x_max=0.5, n=200):
     TE, top, LE, bot = (1, 0), (x_max, t/2), (0, 0), (x_max, -t/2)
     seg = lambda A, B: np.linspace(A, B, n)
     return [seg(TE, top), seg(top, LE), seg(LE, bot), seg(bot, TE)], [True]*4
+
+
+def diamond_sharp(t=0.08, x_max=0.5, n=200):
+    """Same outline as diamond(), but make() keeps all four corners exactly
+    sharp (see SHARP_FAMILIES and sharp_polygon) instead of rounding them."""
+    return diamond(t=t, x_max=x_max, n=n)
 
 
 def ellipse(t=0.5, n=800):
@@ -253,6 +260,56 @@ def finalize(P, n_out=400, curv_weight=0.5, normalize=False):
     X = np.column_stack(splev(us, tck))
     return X, tck
 
+def sharp_polygon(pieces, n_out=400, corner_cluster=40.0, corner_len=0.002,
+                  sharp_turn_deg=90.0):
+    """Resample a polygon made of straight `pieces` (CCW) with every vertex
+    kept exactly, i.e. no rounding and no spline (a C2 spline cannot hold a
+    corner). Point density along the outline is 1 + corner_cluster *
+    exp(-d / corner_len), d = arc distance to a SHARP vertex (turn >
+    sharp_turn_deg: leading/trailing edges; mild ridges get none, as in
+    assemble()), so spacing at those corners is ~1/(1 + corner_cluster) of
+    the mid-edge spacing -- the analogue of finalize()'s curvature weighting,
+    whose curvature is infinite at a sharp corner. corner_len is kept short
+    (like a nose blend) so most points stay on the edges: blmesh sizes the
+    outer mesh from the MEDIAN BL-edge spacing. Each edge gets a share of
+    n_out proportional to its integrated density, and its first point is the
+    vertex itself."""
+    V = np.array([P[0] for P in pieces])
+    nv = len(V)
+    E = np.roll(V, -1, axis=0) - V
+    L = np.linalg.norm(E, axis=1)
+    Ein = np.roll(E, 1, axis=0)                      # edge arriving at vertex i
+    cosang = np.sum(Ein * E, axis=1) / (np.linalg.norm(Ein, axis=1) * L)
+    amp = np.where(np.degrees(np.arccos(np.clip(cosang, -1, 1))) > sharp_turn_deg,
+                   corner_cluster, 0.0)
+    cdfs = []
+    for i in range(nv):
+        s = np.linspace(0, L[i], 20001)
+        rho = (1 + amp[i] * np.exp(-s / corner_len)
+               + amp[(i + 1) % nv] * np.exp(-(L[i] - s) / corner_len))
+        cdfs.append((s, np.r_[0, np.cumsum(0.5 * (rho[1:] + rho[:-1]) * np.diff(s))]))
+    w = np.array([c[-1] for _, c in cdfs])
+    m = np.maximum(2, np.round(n_out * w / w.sum()).astype(int))
+    m[np.argmax(m)] += n_out - m.sum()
+    out = []
+    for i, ((s, cdf), k) in enumerate(zip(cdfs, m)):
+        sk = np.interp(np.arange(k) / k * cdf[-1], cdf, s)
+        out.append(V[i] + np.outer(sk / L[i], E[i]))
+    X = np.vstack(out)
+    area = 0.5*np.sum(X[:, 0]*np.roll(X[:, 1], -1) - np.roll(X[:, 0], -1)*X[:, 1])
+    return X if area > 0 else X[::-1]
+
+def qa_polygon(X):
+    """qa() for a sharp polygon: there is no spline, curvature is zero on the
+    edges and infinite at the vertices, so kappa_max is reported as inf."""
+    e = np.roll(X, -1, axis=0) - X
+    cross = e[:, 0]*np.roll(e, -1, axis=0)[:, 1] - e[:, 1]*np.roll(e, -1, axis=0)[:, 0]
+    tol = 1e-9 * np.max(np.abs(cross))
+    return dict(self_intersection=self_intersects(X),
+                convex=bool(np.all(cross > -tol)),
+                kappa_max=float("inf"), kappa_min=0.0,
+                min_concave_radius=float("inf"), max_dkappa_ds=float("inf"))
+
 def curvature(tck, n=4000):
     """Signed curvature vs normalized arc length (positive = convex for CCW)."""
     u = np.linspace(0, 1, n, endpoint=False)
@@ -278,6 +335,11 @@ def self_intersects(X):
     return bool(np.any(c & ~adj))
 
 def qa(X, tck, min_radius=None):
+    if tck is None:                       # sharp polygon from make()
+        rep = qa_polygon(X)
+        if min_radius is not None:
+            rep["ok_radius"] = False
+        return rep
     s, k = curvature(tck)
     rep = dict(self_intersection=self_intersects(X),
                convex=bool(np.all(k > -1e-3*np.max(np.abs(k)))),  # tolerance for spline round-off
@@ -327,9 +389,18 @@ FAMILIES = {
     "c_blob":       lambda r: dict(t=r.uniform(0.15, 0.3), theta=r.uniform(120, 260)),
     "fourier_blob": lambda r: dict(amps=tuple(r.uniform(-1, 1, 4) * 0.25/np.arange(2, 6)**1.5),
                                    phases=tuple(r.uniform(0, 2*np.pi, 4)), t=r.uniform(0.6, 1.0)),
+    # appended last so the RNG stream of the families above is unchanged
+    "diamond_sharp": lambda r: dict(t=r.uniform(0.04, 0.12), x_max=r.uniform(0.3, 0.7)),
 }
 
+# Families whose corners make() keeps exactly sharp: no G2 blend, no spline.
+# r_nose / r_ridge are ignored for them and make() returns tck = None.
+SHARP_FAMILIES = ("diamond_sharp",)
+
 def make(family, r_nose=0.005, r_ridge=0.05, n_out=400, **kw):
+    if family in SHARP_FAMILIES:
+        pieces, _ = globals()[family](**kw)
+        return sharp_polygon(pieces, n_out=n_out), None
     if family == "c_blob":
         out = bend(ellipse(t=kw["t"]), kw["theta"])
     else:
@@ -370,7 +441,7 @@ if __name__ == "__main__":
         return np.asarray(x), np.asarray(y), k, s
 
     rng = np.random.default_rng(7)
-    fams = list(FAMILIES)
+    fams = [f for f in FAMILIES if f not in SHARP_FAMILIES]  # curvature plot needs a spline
     fig = plt.figure(figsize=(15, 9.5))
     gs = fig.add_gridspec(3, len(fams), height_ratios=[1, 1, 1.25], hspace=0.35, wspace=0.15)
     norm = Normalize(-2, 3)

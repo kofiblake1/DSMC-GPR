@@ -68,6 +68,11 @@ def main(argv=None):
     ap.add_argument("--no-png", action="store_true")
     ap.add_argument("--no-vtu", action="store_true",
                     help="skip VTUs; recommended for large batches")
+    ap.add_argument("--no-struct-top", dest="struct_top", action="store_false",
+                    default=True,
+                    help="skip the structural .top (AERO-F TriangleSet)")
+    ap.add_argument("--struct-n-wall", type=int, default=0,
+                    help="structural wall segments; 0 (default) = every wall node")
     ap.add_argument("--contact-sheet", action="store_true",
                     help="assemble a grid PNG of the successful cases")
     args = ap.parse_args(argv)
@@ -129,6 +134,7 @@ def main(argv=None):
                 name, curve, outdir, args.n_surf, params=params,
                 nparts=args.nparts, make_png=not args.no_png,
                 make_vtu=not args.no_vtu,
+                struct_top=args.struct_top, struct_n_wall=args.struct_n_wall,
                 provenance=dict(provenance, shape="bezier", **shape_params))
             rec["shape_params"] = shape_params
 

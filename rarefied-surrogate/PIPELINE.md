@@ -1,5 +1,9 @@
 # PIPELINE.md
 
+> **Current status (2026-10-29):** final AERO-F/DSMC recipes, stations, targets, the experiment log, campaign status and
+> open loose ends are consolidated in `docs/handoffs/data_generation_readiness.md`; decisions in
+> `docs/decisions/DECISIONS.md` section D. Parts of this file predate them (listed in the readiness doc §1).
+
 **The source of truth for how data flows through this project.**
 
 This document exists so that anyone — you in six months, a collaborator, or a fresh
@@ -196,17 +200,46 @@ Sub-stages share one solver run.
   study, **not yet run**, so cases carry `FILL_IN` and the code falls back to
   `perimeter/n_surf`. Far-field is a fixed `20 D` stand-in for M4's
   shock-standoff rule.
-  - **Code:** `src/rarefied/aerof/{geo,mshio,quality,topfile,partition,pipeline}.py`
+  - **Code:** `src/rarefied/aerof/{geo,mshio,quality,topfile,structtop,partition,pipeline}.py`
   - **Command:** `python3 scripts/gen_mesh.py --case config/cases/circle_1m.yaml`
     (batch: `scripts/gen_mesh_batch.py`, `scripts/gen_mesh_batch.sbatch`)
   - **Produces:** `.geo`, `.msh`, `.top`, `.top.dec.N`, sower's
-    `.msh1/.dec1/.con/.Ncpu`, plus `.png`/`.vtu`/`.quality.txt`/`.record.json`
+    `.msh1/.dec1/.con/.Ncpu`, plus `.png`/`.vtu`/`.quality.txt`/`.record.json`,
+    and the structural `_struct.{geo,msh,aeros,top}`, `_struct_nd.top`, `_struct_surface.vtu`,
+    `.leading_edge.txt`
   - **Gate:** `aerof/quality.py` checks group areas against analytic values,
     total volume, **zero non-positive tet volumes**, wall node count
     `= 2 x n_surf`, wall nodes lying on the input curve, and exactly two
     extrusion planes. The area checks do double duty: they are the only thing
     verifying gmsh's `Extrude` lateral-surface ordering, so a change there
     fails loudly instead of silently mislabelling boundary conditions.
+  - **Structural triangle set** (`aerof/structtop.py`, stage `struct`, on by
+    default). A `.top` of the wall for AERO-F `TriangleSet` inputs such
+    as `ArtificialBoundaryLayer`. Built by meshing a one-layer strip through
+    every wall node (default; `--struct-n-wall k` for every k-th, but a wall
+    node off the strip gets a large initial velocity from the Hybrid ABL
+    profile) in gmsh (`<name>_struct.geo/.msh`, inspectable), then
+    `aeros -t` (`aerof/aeros_env.sh`) writes `<name>_struct.top` (via a short
+    fixed CONTROL name, since AERO-S cuts those to 31 characters). The trailing
+    `Pattern` line is stripped, because AERO-F's reader would take it as an
+    element. The strip spans the slab because TriangleSet distances are 3D.
+    Gate: the headers are `Nodes ABLNodes` / `Elements ABLWall_1`, the ids are
+    contiguous, the strip covers the fluid wall nodes' span, and every fluid
+    wall node lies within the chord sagitta of it. The leading-edge node
+    (`<name>.leading_edge.txt`) sets `X0/Y0/Z0`:
+    ```
+    InitialConditions { Type = ArtificialBoundaryLayer;
+      ArtificialBoundaryLayer[0] { X0 = <x>; Y0 = <y>; Z0 = <z>; X1 = 1.0; Y1 = 0.0; Z1 = 0.0;
+        TriangleSet { SurfaceGeometry = "<path>/<name>_struct.top"; } ... } }
+    ```
+    `SurfaceGeometry` is used verbatim (no `Input.Prefix`). It is **not**
+    rescaled (`DistIcData.C:65`), while the fluid mesh and `X0`, `Thickness`
+    and `MinimumThickness` are divided by `ReferenceState.Length`. So when that
+    length is not 1, point it at `<name>_struct_nd.top` (coordinates / length,
+    written whenever `--struct-ref-length` / the circle diameter is not 1) and
+    keep `X0` etc. dimensional. Put `X0` slightly upstream of the leading-edge
+    node, or set `X1=Y1=Z1=0`: the Laminar/Turbulent thickness takes
+    `sqrt((Q-P0).d)`, which traps (SIGFPE) if that value rounds negative.
 
 - **[4b] Run:** laminar, no-slip, compressible steady NS.
   - **Command:** `scripts/prep_aerof_case.sh` → `scripts/run_aerof.sh` →
@@ -225,10 +258,11 @@ Sub-stages share one solver run.
     group name to carry a trailing `_N` surface id, which `aerof/geo.py`
     emits for exactly this reason.
 
-- **[4c] Base-state extraction — not yet implemented.** At each station, read
-  (ρ, u, T) at the frozen wall reference; apply a-posteriori first-order
-  Maxwell slip from the near-wall gradients (M3); emit the gradients as
-  features. Mechanism is now pinned down — see *Contract D*.
+- **[4c] Base-state extraction — implemented 2026-10-21** (`src/rarefied/aerof/stations.py`,
+  driver `scripts/build_targets.py`; first used on the M10 argon cylinder,
+  `$SCRATCH/argon_cylinder_m10_aerof`). Per wall node (deploy) and per DSMC
+  station (training): wall state, a-posteriori slip/jump (M3), post-processed P1
+  gradients, Kn_GLL, NS wall fluxes, local geometry. Field list: *Contract D*.
 
 - **Consumes:** analytic geometry + stations [1]; case config.
 - **Produces:** per-station **base state** + slip-corrected wall state + gradients.
@@ -248,6 +282,39 @@ Sub-stages share one solver run.
 pure-Python tier imports none of them on purpose, which is what keeps curve
 generation, mesh-quality metrics and the Contract D reconstruction locally
 testable.
+
+#### my_shapes cases: BL-extrusion mesh and two-step ABL decks
+
+`scripts/prep_myshape_case.py <name> ...` builds a complete DSMC + CFD case for
+any shape in `~/DSMC-GPR/scripts/my_shapes/dataset/manifest.csv`. The output
+layout copies `$SCRATCH/rs_argon_run24`. Each stage:
+
+- **Shape** (`geometry/my_shapes_bridge.py`):
+  - rebuilt exactly from its manifest row;
+  - scaled so its largest extent is 0.3048 m;
+  - keeps my_shapes' curvature-graded wall spacing (`curves.prepare(..., resample_curve=False)`).
+- **Mesh** (`aerof/blmesh.py`, `MeshParams.farfield_topology = "extrude"`):
+  - a structured BL block made by marching the wall outward layer by layer;
+    the first cell is `dn` and layers grow by a small ratio `growth` (1.05);
+  - beyond it, an isotropic gmsh region refined through the shock layer;
+  - one z-layer extrusion with a conformal prism-to-tet split;
+  - same physical groups as `geo.write_geo`, so quality, gmsh2top, structtop,
+    mpmetis and sower are unchanged.
+- **AERO-F** (`aerof/fluidfile_abl.py`, `aerof/templates/FluidFileABL{1,2}.tmpl`):
+  - the run24 decks copied verbatim;
+  - step 1: ArtificialBoundaryLayer IC on the full-band `_struct_nd.top`;
+  - step 2: restart with Linear reconstruction, `PreComputeLimiter` and
+    RotatedRiemann `PreCompute`;
+  - `submit_aerof.sh` chains the two steps with `afterok`.
+- **Postprocessing** (`scripts/pp_heat_flux.py`, `scripts/pp_skin_friction.py`, `aerof/ppwall.py`):
+  generalised run24 scripts; `postpro.sh` merges, runs them and writes Exodus.
+- **SPARTA** (`sparta/deck.py`):
+  - `.surf` from the same clockwise wall nodes;
+  - region metadata;
+  - VHS argon with omega = 0.734 and mu_ref = 5.07e-5 Pa s at 1000 K;
+  - a starting-point `in.sparta` with its tunables as variables.
+
+Tests: `python3 tests/test_blmesh.py`.
 
 ### [5] Moments
 - **Consumes:** 3D VDF data [3]; base state [4c] (defines the Maxwellian to expand
@@ -375,7 +442,31 @@ SPARTA run directory; the pickle is a cached/archived copy of that. Read through
 
 ### Contract D — Base state ([4c] → [5],[7])
 Per-station continuum base + slip correction + gradients.
-**Mechanism pinned down 2026-09-12; field list and storage format still open.**
+**Implemented 2026-10-21** (`aerof/stations.py`). Storage, per AERO-F case root:
+`cfd_wall_nodes.npz` (one value per wall node, in the order of the shared wall
+polyline) and `cfd_stations.json` (per DSMC station: the length-weighted mean of
+the node fields over the station's wall nodes, the station's own geometry, and
+diagnostic station-area averages `area_*`, which need the DSMC delta and are not
+deploy inputs). Work is on the z = 0 plane triangulation (P1 per triangle,
+area-averaged to nodes; exact for linear fields). Fields (SI; local frame t
+clockwise, n outward):
+
+| field | meaning |
+|---|---|
+| `p_w`, `T_w`, `rho_w`, `n_w` | wall-node state of the no-slip solve; `p_w` is the NS normal traction (tau_nn = 0 at the wall); rho_w = p_w/(R T_w) |
+| `p_probe` | p at 10 first-cell heights out (~5 % above `p_w` at the Kn 0.01 stagnation point: in NS p - tau_nn is what is constant across the layer) |
+| `lam_w` | VHS mean free path at the wall state (as SPARTA) |
+| `dTdn`, `dutdn`, `drhodn`, `dpds`, `dTds` | post-processed gradients at the wall node |
+| `u_slip`, `T_jump`, `T_gas` | **bounded** slip/jump used for the base Maxwellian: the CFD solution AT the slip length xi = lam and jump length zeta = 2 gamma/(gamma+1) lam/Pr (capped at 0.25 D); equal to M3's linear form to first order in lam, finite where lam is large (the linear form diverged in the Kn 0.1-5 wakes, T_jump ~ 1e7-1e13 K) |
+| `u_slip_lin`, `T_jump_lin`, `slip_len`, `jump_len` | the linear M3 values and lengths |
+| `Kn_GLL` | lam_w max(\|grad rho\|/rho, \|grad T\|/T, \|grad u\|/max(\|u\|, a)) |
+| `tau_w`, `q_w`, `mu_w` | NS wall shear and heat flux (into the wall positive) |
+| `geo_kappa(_L)`, `geo_alpha`, `geo_theta_c`, `geo_r_c_L`, `geo_s_frac`, `nx`, `ny` | `geometry/local.py` over a +-5-segment window (node) or the station's segments |
+
+Base Maxwellian for the targets (`moments/targets.py`): T = `T_gas`, u = (`u_slip`, 0, 0),
+n = `p_w` / (k `T_gas`) (jump-consistent density; on the argon cylinder the windward
+DSMC/CFD density ratio is 0.94-1.02 at Kn 0.01-0.1 with it, 0.6-0.76 with the no-slip n_w).
+The earlier notes on the reconstruction mechanism follow.
 
 The important finding: **AERO-F cannot give you the tangential derivatives.**
 All its surface outputs are normal-projected — `HeatFluxPerUnitSurface` is

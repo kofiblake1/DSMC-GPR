@@ -329,21 +329,28 @@ def validate(curve, min_seg_frac=1e-4):
     return (len(problems) == 0), problems, metrics
 
 
-def prepare(curve, n_pts):
+def prepare(curve, n_pts, resample_curve=True, min_seg_frac=1e-4):
     """Full front-end: orient CW, recentre, resample, anchor station 0, validate.
 
     Returns (curve, metrics) and raises ValueError if the curve is unusable.
     The anchor step runs after resampling so index 0 lands on a real resampled
     point, and before validation so the returned curve is the one checked.
+
+    `resample_curve=False` keeps the input point distribution (n_pts is then
+    ignored). Use it for sources that already grade the wall spacing, such as
+    my_shapes' curvature-weighted resampling of small G2 nose radii, which an
+    equal-arc-length resample would under-resolve.
     """
     curve = recentre(as_cw(np.asarray(curve, dtype=float)))
-    curve = resample(curve, n_pts)
-    curve = recentre(curve)
+    if resample_curve:
+        curve = resample(curve, n_pts)
+        curve = recentre(curve)
     if len(plus_x_ray_crossings(curve)) == 1:
         curve = anchor_origin(curve)
     # else: leave unanchored so validate() reports the ambiguity itself rather
     # than anchor_origin() raising a less informative error first.
-    ok, problems, metrics = validate(curve)
+    ok, problems, metrics = validate(curve, min_seg_frac=min_seg_frac)
     if not ok:
         raise ValueError("unusable curve: " + "; ".join(problems))
+    metrics["resampled"] = bool(resample_curve)
     return curve, metrics

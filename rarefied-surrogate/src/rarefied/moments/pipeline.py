@@ -15,7 +15,12 @@ from rarefied.reconstruct.flux import (
     momentum_flux_from_3d_distribution,
 )
 
-def calculate_and_compare_moments(region_cache, region_df, n_terms, verbose=False):
+# Legacy argon region data (old SPARTA example species file: m = 6.36e-26 kg). Passed explicitly
+# since reconstruct.flux has no default mass (readiness L10).
+M_LEGACY = 6.36e-26
+
+
+def calculate_and_compare_moments(region_cache, region_df, n_terms, verbose=False, m_spec=M_LEGACY):
 
     # Region-level Hermite traction comparison in global coordinates (uses preloaded region_cache + region_df)
     results = []
@@ -110,13 +115,13 @@ def calculate_and_compare_moments(region_cache, region_df, n_terms, verbose=Fals
         n_avg = float(nrho_nonzero.mean())
 
         # Local (t,n) momentum-flux components
-        # flux_tt = momentum_flux_from_3D_hermite_fit(0, 0, fit, n_avg)
-        # flux_tn = momentum_flux_from_3D_hermite_fit(0, 1, fit, n_avg)
-        # flux_nn = momentum_flux_from_3D_hermite_fit(1, 1, fit, n_avg)
+        # flux_tt = momentum_flux_from_3D_hermite_fit(0, 0, fit, n_avg, m_spec=m_spec)
+        # flux_tn = momentum_flux_from_3D_hermite_fit(0, 1, fit, n_avg, m_spec=m_spec)
+        # flux_nn = momentum_flux_from_3D_hermite_fit(1, 1, fit, n_avg, m_spec=m_spec)
 
-        flux_tt = fast_momentum_flux_from_3D_hermite_fit(0, 0, fit, n_avg)
-        flux_tn = fast_momentum_flux_from_3D_hermite_fit(0, 1, fit, n_avg)
-        flux_nn = fast_momentum_flux_from_3D_hermite_fit(1, 1, fit, n_avg)
+        flux_tt = fast_momentum_flux_from_3D_hermite_fit(0, 0, fit, n_avg, m_spec=m_spec)
+        flux_tn = fast_momentum_flux_from_3D_hermite_fit(0, 1, fit, n_avg, m_spec=m_spec)
+        flux_nn = fast_momentum_flux_from_3D_hermite_fit(1, 1, fit, n_avg, m_spec=m_spec)
 
         # Local stress tensor
         sigma_local = -np.array([[flux_tt, flux_tn],
@@ -146,9 +151,9 @@ def calculate_and_compare_moments(region_cache, region_df, n_terms, verbose=Fals
         t_model_t_list.append((t_tangential_component[0]))
 
         # Same thing but calculated directly from distribution function
-        flux_tt_dist = momentum_flux_from_3d_distribution(0, 0, data, n_avg)
-        flux_tn_dist = momentum_flux_from_3d_distribution(0, 1, data, n_avg)
-        flux_nn_dist = momentum_flux_from_3d_distribution(1, 1, data, n_avg)
+        flux_tt_dist = momentum_flux_from_3d_distribution(0, 0, data, n_avg, m_spec=m_spec)
+        flux_tn_dist = momentum_flux_from_3d_distribution(0, 1, data, n_avg, m_spec=m_spec)
+        flux_nn_dist = momentum_flux_from_3d_distribution(1, 1, data, n_avg, m_spec=m_spec)
 
         sigma_local = -np.array([[flux_tt_dist, flux_tn_dist],
                                 [flux_tn_dist, flux_nn_dist]], dtype=float)
@@ -207,8 +212,8 @@ def calculate_and_compare_moments(region_cache, region_df, n_terms, verbose=Fals
         t_data_x_list.append(t_data_x)
         t_data_y_list.append(t_data_y)
 
-        # energy_model = -heat_flux_from_3D_hermite_fit(fit, n_avg)[1]
-        energy_model = -fast_heat_flux_from_3D_hermite_fit(fit, n_avg)
+        # energy_model = -heat_flux_from_3D_hermite_fit(fit, n_avg, m_spec=m_spec)[1]
+        energy_model = -fast_heat_flux_from_3D_hermite_fit(fit, n_avg, m_spec=m_spec)
         # # energy_model = kinetic_energy_flux_from_2D(fit, n_avg)
         energy_data = float((surf_nz["ke"].mean()))
         energy_model_list.append(energy_model)
@@ -217,7 +222,7 @@ def calculate_and_compare_moments(region_cache, region_df, n_terms, verbose=Fals
         # energy_model_list.append(0)
         # energy_data_list.append(0)
 
-        energy_dist = -heat_flux_from_3D_distribution(data, n_avg)[1]
+        energy_dist = -heat_flux_from_3D_distribution(data, n_avg, m_spec=m_spec)[1]
         energy_dist_list.append(energy_dist)
         # energy_dist_list.append(0)
         # print(f"Heat flux model: {energy_model:.4e}, Heat flux data: {energy_data:.4e}, Error: {(energy_model - energy_data) / energy_data:.2%}")

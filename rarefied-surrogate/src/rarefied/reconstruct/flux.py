@@ -16,8 +16,18 @@ from scipy.special import comb, factorial, factorial2
 
 from rarefied.moments.hermite import hermite_polynomial, pdf_hermite_2d, pdf_hermite_3d
 
-def momentum_flux_from_3D_hermite_fit(i, j, fit, n_i, m_spec = 6.36e-26):
+
+def _molecular_mass(m_spec):
+    """Every flux needs the gas's molecular mass explicitly (rarefied.flow.gas; for a mixture the
+    mean mass with a mass-weighted pdf). The former default 6.36e-26 kg was neither argon
+    (6.63e-26) nor air; readiness L10."""
+    if m_spec is None:
+        raise TypeError("m_spec (molecular mass, kg) is required")
+    return m_spec
+
+def momentum_flux_from_3D_hermite_fit(i, j, fit, n_i, m_spec=None):
     """Calculate the (i,j)th momentum flux moment from the 3D Hermite fit coefficients."""
+    m_spec = _molecular_mass(m_spec)
     terms = fit['terms']
     mean_T = fit['mean_T']
     mean_N = fit['mean_N']
@@ -53,8 +63,9 @@ def momentum_flux_from_3D_hermite_fit(i, j, fit, n_i, m_spec = 6.36e-26):
 
     return flux
 
-def momentum_flux_from_2D_hermite_fit(i, j, fit, n_i, m_spec = 6.36e-26):
+def momentum_flux_from_2D_hermite_fit(i, j, fit, n_i, m_spec=None):
     """Calculate the (i,j)th momentum flux moment from the 2D Hermite fit coefficients."""
+    m_spec = _molecular_mass(m_spec)
     terms = fit['terms']
     mean_T = fit['mean_T']
     mean_N = fit['mean_N']
@@ -86,8 +97,9 @@ def momentum_flux_from_2D_hermite_fit(i, j, fit, n_i, m_spec = 6.36e-26):
 
     return flux
 
-def momentum_flux_from_3d_distribution(i,j, data, n_i, m_spec=6.36e-26):
+def momentum_flux_from_3d_distribution(i,j, data, n_i, m_spec=None):
     """Calculate the (i,j)th momentum flux moment directly from the 3D distribution data."""
+    m_spec = _molecular_mass(m_spec)
     Tcenters = data['Tdata']
     Ncenters = data['Ndata']
     Zcenters = data['Zdata']
@@ -112,8 +124,9 @@ def momentum_flux_from_3d_distribution(i,j, data, n_i, m_spec=6.36e-26):
 
     return flux
 
-def momentum_flux_from_2d_distribution(i,j, data, n_i, m_spec=6.36e-26):
+def momentum_flux_from_2d_distribution(i,j, data, n_i, m_spec=None):
     """Calculate the (i,j)th momentum flux moment directly from the 2D distribution data."""
+    m_spec = _molecular_mass(m_spec)
     Tcenters = data['Tdata']
     Ncenters = data['Ndata']
     pmf = data['joint_pmf']
@@ -136,8 +149,9 @@ def momentum_flux_from_2d_distribution(i,j, data, n_i, m_spec=6.36e-26):
 
     return flux
 
-def kinetic_energy_flux_from_2D(fit, n_i, m_spec=6.36e-26):
+def kinetic_energy_flux_from_2D(fit, n_i, m_spec=None):
     """Compute kinetic energy flux to a surface (SPARTA ke equivalent)."""
+    m_spec = _molecular_mass(m_spec)
 
     terms = fit['terms']
     mean_T = fit['mean_T']
@@ -193,8 +207,9 @@ def kinetic_energy_flux_from_2D(fit, n_i, m_spec=6.36e-26):
 
     return E_flux
 
-def heat_flux_from_3D_hermite_fit(fit, n_i, m_spec = 6.36e-26):
+def heat_flux_from_3D_hermite_fit(fit, n_i, m_spec=None):
     """Calculate the heat flux from the 3D Hermite fit coefficients."""
+    m_spec = _molecular_mass(m_spec)
     terms = fit['terms']
     mean_T = fit['mean_T']
     mean_N = fit['mean_N']
@@ -225,8 +240,9 @@ def heat_flux_from_3D_hermite_fit(fit, n_i, m_spec = 6.36e-26):
 
     return heat_flux_T, heat_flux_N, heat_flux_Z
 
-def heat_flux_from_2D_hermite_fit(fit, n_i, m_spec = 6.36e-26):
+def heat_flux_from_2D_hermite_fit(fit, n_i, m_spec=None):
     """Calculate the heat flux from the 2D Hermite fit coefficients."""
+    m_spec = _molecular_mass(m_spec)
     terms = fit['terms']
     mean_T = fit['mean_T']
     mean_N = fit['mean_N']
@@ -279,8 +295,9 @@ def heat_flux_from_2D_hermite_fit(fit, n_i, m_spec = 6.36e-26):
     print(f"heat_flux_N_1: {heat_flux_N_1:.4e} W/m², heat_flux_N_2: {heat_flux_N_2:.4e} W/m²")
     return heat_flux_T, heat_flux_N
 
-def heat_flux_from_3D_distribution(data, n_i, m_spec=6.36e-26):
+def heat_flux_from_3D_distribution(data, n_i, m_spec=None):
     """Calculate the heat flux directly from the 3D distribution data."""
+    m_spec = _molecular_mass(m_spec)
     Tcenters = data['Tdata']
     Ncenters = data['Ndata']
     Zcenters = data['Zdata']
@@ -299,8 +316,9 @@ def heat_flux_from_3D_distribution(data, n_i, m_spec=6.36e-26):
 
     return heat_flux_T, heat_flux_N, heat_flux_Z
 
-def heat_flux_from_2D_distribution(data, n_i, m_spec=6.36e-26):
+def heat_flux_from_2D_distribution(data, n_i, m_spec=None):
     """Calculate the heat flux directly from the 2D distribution data."""
+    m_spec = _molecular_mass(m_spec)
     Tcenters = data['Tdata']
     Ncenters = data['Ndata']
     pmf = data['joint_pmf']
@@ -341,8 +359,9 @@ def heat_flux_from_2D_distribution(data, n_i, m_spec=6.36e-26):
     heat_flux_N = heat_flux_N_1 + heat_flux_N_2
     return heat_flux_T, heat_flux_N
 
-def energy_flux_from_3D_hermite_fit(fit, n_i, m_spec=6.36e-26):
+def energy_flux_from_3D_hermite_fit(fit, n_i, m_spec=None):
     """Compute energy flux vector from 3D Hermite PDF fit."""
+    m_spec = _molecular_mass(m_spec)
 
     terms = fit['terms']
     mean_T = fit['mean_T']
@@ -392,8 +411,9 @@ def energy_flux_from_3D_hermite_fit(fit, n_i, m_spec=6.36e-26):
 
     return F_T, F_N, F_Z
 
-def energy_flux_from_3D_distribution(data, n_i, m_spec=6.36e-26):
+def energy_flux_from_3D_distribution(data, n_i, m_spec=None):
     """Compute energy flux vector directly from discrete velocity distribution."""
+    m_spec = _molecular_mass(m_spec)
 
     T = data['Tdata']
     N = data['Ndata']
@@ -459,8 +479,9 @@ def Q_n_p_half(n, p, mean, std):
                 output += 0.5*(-1)**(2*n)*std**(n+1)*factorial(p) / factorial(p-n)*comb(p-n,j) * std**j * mean**(p-n-j)*factorial2(j-1, exact=True)
         return output
 
-def fast_momentum_flux_from_3D_hermite_fit(i, j, fit, n_i, m_spec = 6.36e-26):
+def fast_momentum_flux_from_3D_hermite_fit(i, j, fit, n_i, m_spec=None):
     """Calculate the (i,j)th momentum flux moment from the 3D Hermite fit coefficients."""
+    m_spec = _molecular_mass(m_spec)
     terms = fit['terms']
     mean_T = fit['mean_T']
     mean_N = fit['mean_N']
@@ -502,8 +523,9 @@ def fast_momentum_flux_from_3D_hermite_fit(i, j, fit, n_i, m_spec = 6.36e-26):
 
     return m_spec * n_i / (std_T * std_N * std_Z) * output
 
-def fast_heat_flux_from_3D_hermite_fit(fit, n_i, m_spec = 6.36e-26):
+def fast_heat_flux_from_3D_hermite_fit(fit, n_i, m_spec=None):
     """Calculate the normal kinetic energy flux moment from the 3D Hermite fit coefficients."""
+    m_spec = _molecular_mass(m_spec)
     terms = fit['terms']
     mean_T = fit['mean_T']
     mean_N = fit['mean_N']

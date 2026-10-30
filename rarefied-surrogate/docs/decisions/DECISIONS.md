@@ -1,7 +1,7 @@
 # Decision Log — DSMC-Informed GP Surrogate (rarefied-surrogate)
 
 **Intended location:** `rarefied-surrogate/docs/decisions/README.md`
-**Last updated:** 2026-09-11
+**Last updated:** 2026-10-29 (section D: amendments and new decisions from the argon-cylinder validation)
 **Status of this file:** draft, assembled from design conversation — reconcile each entry against the actual code/config before trusting it.
 
 ---
@@ -96,7 +96,7 @@ This is a single-file log for now because the repo is mid-reorganization. When i
 ---
 
 ## M3 — Base predictor: laminar no-slip AERO-F + a-posteriori first-order Maxwell slip, sampled at the wall `[model]`
-**Status:** Accepted — supersedes earlier base-predictor framings
+**Status:** Accepted — supersedes earlier base-predictor framings — **amended 2026-10-21: bounded slip/jump (section D)**
 
 **Context.** AERO-F has no built-in slip model and no easy Robin-BC path, and we will not implement one now. No-slip *read at the wall* is degenerate (u=0, T=T_wall → stationary Maxwellian carrying zero convective flux).
 
@@ -177,7 +177,7 @@ AERO-F offers only `Roe`, `VanLeer`, `HLLE`, `HLLC`, `RotatedRiemann` (`IoDataCo
 ---
 
 ## M6 — DSMC↔CFD registration via shared surface stations; wall-normal-thin sampling; statistics by time-averaging `[model]`
-**Status:** Accepted
+**Status:** Accepted — **amended 2026-10-21: DSMC-defined λ-scaled thickness, per-node deployment (section D)**
 
 **Context.** AERO-F (body-fitted, nodal) and SPARTA (region-sampled) have different surface discretizations, so pairing the DSMC VDF with the AERO-F base state is not naturally one-to-one. The earlier SPARTA sampling used a union of small isotropic circles.
 
@@ -238,7 +238,7 @@ AERO-F offers only `Roe`, `VanLeer`, `HLLE`, `HLLC`, `RotatedRiemann` (`IoDataCo
 ---
 
 ## M11 — Density handling `[model]`
-**Status:** **Proposed** — gated on the Week-1 near-wall-density diagnostic
+**Status:** **Proposed** — gated on the Week-1 near-wall-density diagnostic — **direction accepted 2026-10-28: coefficients must reproduce fluxes with the CFD density (section D)**
 
 **Context.** The normalized VDF integrates to 1, so dimensional fluxes scale linearly with the externally supplied density `n` (equivalently the zeroth Hermite coefficient `a_0`). Flux error inherits density error one-to-one — true of any method, not a defect, but it depends on how well the base predicts near-wall density.
 
@@ -298,6 +298,214 @@ These are pending confirmations, tracked here so they aren't lost — resolve in
 - **Domain extent / far-field placement** rule vs. existing AERO-F setup infrastructure — *to confirm*.
 - **Which Kn cases to run** (all four vs. focus), symmetry (half vs. full cylinder), 2-D planar confirmation — *to confirm*.
 - **Argon constants** (molecular mass, gamma = 5/3) stated but to be confirmed against the papers.
+
+---
+
+# D. Amendments and new decisions (2026-10-21 → 2026-10-29)
+
+These come from the M10 argon-cylinder validation (Kn 0.01–10). Evidence:
+`docs/handoffs/aerof_base_drain_convergence.md` (§10) and `docs/handoffs/data_generation_readiness.md`.
+
+### M3 — amendment (2026-10-21): bounded slip and jump
+The linear first-order slip/jump extrapolation diverged in rarefied wakes (T_jump of 1e7–1e13 K).
+- **Decision:** use the **bounded** form. u_slip = u_t of the CFD solution at the slip length ξ = λ; T_jump =
+  T_CFD at ζ = 2γ/(γ+1)·λ/Pr, minus T_w. The probe distance is capped at 0.25 D.
+- **Base Maxwellian:** T = T_w + T_jump, u_t = u_slip, n = p_w/(k T).
+- **Read point:** the wall node.
+
+### M6 — amendment (2026-10-21): DSMC-defined, λ-scaled thin stations; same regions on both solvers; per-node deployment
+The "frozen normal offset" is replaced by a **DSMC-defined thickness**:
+- δ = max(min(c·λ_wall, cap·L), floor), with λ_wall the near-wall DSMC mean free path.
+- Thin set (`stage3_00_thin`): c = 0.25, cap = 0.01 L.
+
+Further decisions:
+- **Thickness from DSMC, not CFD**, because CFD becomes unreliable at high Kn and stations are a training-time
+  construct.
+- **Same geometric regions on both solvers:** the AERO-F wall *is* the SPARTA polyline, and CFD data are extracted
+  inside the same DSMC-defined stations.
+- **Deployment:** the model is evaluated at **every fluid-mesh wall node**, from that node's local geometry and its
+  slip-corrected CFD Maxwellian. Every input must therefore be computable at a single wall node (M5).
+- **Gradients:** post-processed after the solve (P1 reconstruction).
+
+### M11 — resolution of direction (2026-10-28): the coefficients must reproduce fluxes with the CFD density
+**Status:** Accepted. Targets implemented 2026-10-29 in `moments/targets.py`:
+- **Stored per station:** `rho_dsmc`, `rho_cfd`, `density_ratio` = ρ_dsmc/ρ_cfd and `log_density_ratio`.
+- **Shape coefficients:** `coef`, `coef_in`, `coef_out`.
+- **Density-absolute coefficients:** `coef_abs`, `coef_in_abs`, `coef_out_abs`, each = ratio × shape.
+- **Moments:**
+  - `moments` are evaluated from (ρ_cfd, a), i.e. the contract;
+  - `moments_shape_only` use (ρ_cfd, c), i.e. what is lost without the density term (windward Cp ×1.3–2.1 at Kn 1).
+- **Training table:** carries `log_density_ratio` and the `*_abs_*` columns.
+- **Still open:** the flux-loss training itself, which belongs to the model stage.
+- **Finding:** n_dsmc/n_cfd is 0.94–1.02 windward at Kn 0.01–0.1, but 0.12–0.76 windward and 18 – 5e5 on the lee
+  side at Kn ≥ 1.
+- **Decision:** the deployed model never sees n_dsmc, so the learned coefficients plus n_cfd must reproduce the
+  fluxes. Store density-absolute coefficients a = (n_dsmc/n_cfd)·c (for B, per half ×w_h).
+- **Learning form:** factored, log(n_dsmc/n_cfd) plus O(1) shape coefficients, keeping scale and shape separable as
+  originally intended. Train with a flux loss computed with n_cfd.
+- **Open:** whether to replace the drained NS lee-side base density with a free-molecular/ballistic blend gated by
+  a breakdown indicator.
+
+### M14 — AERO-F base-solution recipe (2026-10-28) `[model]`
+**Status:** Accepted.
+- **Step 1** (unchanged run24): ABL initial condition, first order, CflMax 25, Eps 1e-6, MaxIts 500.
+- **Step 2:** run24 numerics (Linear/Venkatakrishnan with frozen limiter, RotatedRiemann 3 × HLLE with precompute,
+  Exact Jacobian, `FailSafe = AlwaysOn`), with **`CflMax = 100`, `Eps = 1e-7`, `MaxIts = 4000`**. Eps is relative to
+  **step 1's initial residual**, because the restart keeps that reference.
+- **Folded into** `src/rarefied/aerof/templates/FluidFileABL2.tmpl` on 2026-10-29.
+- **Rejected:**
+  - CflMax 1000: limit-cycles at Kn 0.1 and bursts at the farfield at Kn 1.
+  - CflMax 10: stable but 2.2–2.6× slower to 1e-7.
+  - Mach ramp: the user rejected it as a fallback.
+  - Every second-order scheme knob tried (limiter refresh, live upwind directions, β, gradient type, reference
+    direction, `FailSafe = On`, density floors, a refined base mesh): none of them change the base drain.
+- **Consequences:**
+  - The near-vacuum lee-side NS base is the converged second-order NS answer at Kn ≥ 0.1. It is a physics
+    limitation of no-slip NS, not a numerical failure.
+  - The drag is converged.
+
+### M15 — Two target modalities in parallel (2026-10-21) `[model]`
+**Status:** Accepted.
+- **(A) Full-range single Maxwellian:** keeps the original plan.
+- **(B) Half-Maxwellian:** incoming half about the CFD Maxwellian, outgoing half about the wall Maxwellian (T_w,
+  Γ_out = Γ_in).
+- **Evidence:** at K = 4, B reproduces windward Cp, Cf and Ch within 0.3–4.7% of peak at every Kn up to 10. A misses
+  Cf by 28–39% at Kn ≥ 1, because shear is a half-range moment.
+
+### M16 — z-planes of the one-layer mesh are `SlipFixed`; never `Symmetry` (2026-10-27) `[eng]`
+**Status:** Accepted.
+- **Why:** sower maps the `.top` name `Symmetry` to code 6, which AERO-F treats as `BC_POROUS_WALL_FIXED`. No sower
+  name yields `BC_SYMMETRY` (11) (`/home/groups/cfarhat/Codes/sower/FluidDomain.C:63`).
+- **Consequence:** `prep_argon_aerof.py --symmetry-planes` carries a warning and must not be used for production.
+
+### M17 — Convergence criterion for CFD base solutions (2026-10-28) `[model]`
+**Status:** Accepted.
+- **Criterion:** a clean (non-fail-safe) relative residual ≤ 1e-7 against step 1's initial residual, **and** drag
+  steady to ≤ 1e-5 relative over the last 50–100 iterations.
+- **Why both:** the residual is density-weighted and blind to the near-vacuum base, so it isn't enough on its own.
+- **Machine precision is not required.** The 1e-10 continuation is reachable but changes no wall quantity.
+
+### M18 — Air is the priority gas; mixture VDFs are mass-weighted; energy flux is translational (2026-10-29) `[model]`
+**Status:** Accepted.
+- **Context:** the target application is realistic high-Mach, high-altitude flight. The validation so far was argon only.
+- **Decision 1, gas:** the dataset is **N₂/O₂ air** (0.79/0.21, non-reacting; SPARTA VSS, rotational exchange on,
+  vibration off).
+- **Decision 2, mixture VDF:** each particle contributes to the station histogram **weighted by its mass**.
+  - **Implementation:** record one histogram per species (the existing `fix ave/histo_stations` mixture filter, one
+    single-species mixture each) and combine them mass-weighted in post-processing. Per-species information is kept.
+  - **Moments:** use the mass density ρ (and the mean molecular mass) in place of m·n.
+- **Decision 3, energy:** wall energy flux and Ch are **translational only**. Rotational and vibrational
+  contributions are neglected at these low densities, and the DSMC reference is compared on the same basis.
+- **Consequences:**
+  - **Generalize:** targets, slip/jump (air γ, Pr, VSS mean free path) and `aerof/stations.py`; all of these are
+    argon-specific today.
+  - **AERO-F:** needs an air gas model consistent with SPARTA's VSS air.
+  - **Density contract (M11):** applies in mass density, i.e. ρ_dsmc/ρ_cfd.
+- **Implementation (2026-10-29):**
+  - **Stage 3:** `sparta/stage3.hist_commands` writes, for a multi-species gas, one filter mixture `hs_<sp>`
+    and one fix `HS_<sp>` per species. Output is `hist_<sp>.<step>.bin`; `stations.json` lists the files and
+    masses in `hist_species`. Argon still writes the single `hist.*` file. Memory scales with the number of
+    species (M20).
+  - **Combine:** `moments/mixture.Stations`:
+    - f_ρ = Σ m_s W_s / Σ m_s ΣW_s, with ρ = Σ m_s n_s and m_mix = ρ/n;
+    - checks that the species grids and station lists agree;
+    - tested in `tests/test_mixture.py`.
+  - **Targets:**
+    - the reference is σ² = kT_cfd/m_ref, where m_ref is the CFD gas mean mass (`flow/gas.py`); the
+      mass-weighted mix of species Maxwellians at one T has variance kT/m_mix;
+    - fluxes are mass-based;
+    - `Gin` means (incoming mass flux)/m_ref; `Min` is stored as well.
+  - **CFD slip/jump:** `aerof/stations.py` takes the gas from `flow.gas`. For air, λ is SPARTA's own definition
+    (Bird eq. 4.77 with the VSS pairs of `air.vss`, freestream composition). It is 2–8% above the earlier Bird
+    effective-VHS estimate. γ, Pr and Sutherland still come from the case's `flow` dict.
+  - **Argon regression:** targets match the 10-28 files to ≤2e-15; the surface check is unchanged
+    (massrho/(m·nrho) = 1 ± 7e-6).
+
+### M19 — Air validation set before the campaign (2026-10-29) `[model]`
+**Status:** Accepted.
+- **Cases:** 10 cases on 10 different shapes (all 8 families plus 2 extra), plus an **11th reference air cylinder**
+  at Mach 10, T_w 500 K, Kn 1, which isolates gas effects against the argon validation.
+- **Conditions:** a 10-point space-filling (Latin hypercube) draw over the campaign ranges (log-Kn 0.01–5, Mach 5–10,
+  T_w 500–2500 K, 80–120 km), adjusted so the extremes are covered: lowest and highest Kn, Mach 5 with T_w 2500 K,
+  and a sharp body at +15°.
+- **Pipeline:** the full pipeline (DSMC stages with thin stations and mass-weighted histograms; AERO-F recipe;
+  targets; figures).
+- **Acceptance per case:** M17 convergence; DSMC drift/pitot/Kn_cell; histogram edge weight < ~0.1%; stations
+  valid; Hermite (B) windward errors within a few % of peak.
+- **Drawn 2026-10-30** with `scripts/sample_validation.py` (`campaign.validation_set`, seed 20261030) into
+  `config/campaigns/air_validation_v1/manifest.csv`:
+  - **Shapes:** all 8 families, with fourier_blob and ellipse twice.
+  - **Sharp body:** the diamond_sharp whose stored rotation is +15°.
+  - **Cylinder:** at 105.8 km, where λ∞ = 0.3048 m, giving L = D and Kn 1.
+  - **Cost:** the DSMC cost columns are upper bounds (loose: about 10× the argon actuals at Kn 1). Stage-2 sizing
+    from stage 1 is the real per-case estimate.
+
+  | case | role | Kn | Mach | alt km | T_w K | rot deg | L m | farfield L | AERO-F ranks |
+  |---|---|---|---|---|---|---|---|---|---|
+  | v00_c_blob_4 |  | 0.442 | 8.27 | 118 | 1231 | 110 | 5.11 | 12 | 216 |
+  | v01_fourier_blob_9 | Kn max | 5 | 9.41 | 103 | 1805 | 232 | 0.0367 | 40 | 216 |
+  | v02_superellipse_19 |  | 0.0217 | 9.51 | 99 | 881 | 153 | 3.9 | 1.64 | 48 |
+  | v03_biconvex_12 |  | 0.106 | 7.62 | 83 | 1312 | 8 | 0.0507 | 2.88 | 72 |
+  | v04_ellipse_5 | Kn min | 0.01 | 7.32 | 116 | 1621 | 114 | 171 | 1.64 | 48 |
+  | v05_diamond_3 |  | 0.212 | 8.8 | 86 | 2291 | -5 | 0.0399 | 5.75 | 144 |
+  | v06_naca4_12 |  | 1.54 | 6.99 | 89 | 914 | 13 | 0.00943 | 25 | 216 |
+  | v07_ellipse_1 |  | 0.98 | 6.5 | 111 | 2302 | 268 | 0.774 | 25 | 216 |
+  | v08_fourier_blob_4 | Mach min, T_wall max | 0.0628 | 5 | 93 | 2500 | 197 | 0.49 | 1.7 | 48 |
+  | v09_diamond_sharp_3 | sharp +15 deg | 0.24 | 5.81 | 105 | 663 | 15 | 1.13 | 6.5 | 144 |
+  | v10_circle | reference air cylinder | 1 | 10 | 106 | 500 | 0 | 0.305 | 25 | 216 |
+
+### M20 — One fixed velocity-histogram grid for the whole campaign (2026-10-29) `[eng]`
+**Status:** Accepted. Resolves readiness L7.
+- **Grid:** stage-3 histograms use **±8000 m/s with 160 bins per axis** (100 m/s bins) in the station frame
+  (t, n, z), plus edge bins, for every case. The range is not sized per case.
+- **Why fixed:** every station shares one velocity grid, so histograms, Hermite projections and post-processing
+  need no per-case grid metadata, and cases can be compared or pooled directly.
+- **Why ±8000:** the air worst case is U∞ ≈ 3800 m/s at Mach 10 with T∞ 359 K, and stagnation T ≈ 7500 K
+  (σ_N2 ≈ 1500 m/s); U∞ + 2.7 σ and 0 ± 5 σ both fit. 100 m/s keeps the argon (±5000/100) resolution.
+- **Cost:** `fix ave/histo_stations` holds a dense copy per rank: stations × 162³ × 12 B, about 3.1 GB per rank
+  with 2 species and about 73 GB per 24-core node (nodes have 191 GB). This is RAM during sampling only. Output
+  stays sparse, about 30–60 MB per case. Check the memory on the first validation case.
+- **Gate:** the weight in edge bins must stay below 1e-3 per station. `rarefied.moments.targets.check_edges`
+  raises above `EDGE_MAX`; the fraction is stored per row as `edge_fraction`.
+- **Legacy data:** argon data from before 2026-10-29 used ±5000 m/s with 100 bins. The reader takes the grid from
+  the file header, so that data still reads correctly. Worst edge weight on it: 2.5e-7 (Kn 0.1).
+- **Code:** `rarefied.sparta.stage3.HIST`; `rarefied.io.histo_stations.edge_fraction`.
+
+### M21 — AERO-F cases from SPARTA cases: air gas model, per-case Sutherland, continuous sizing rules (2026-10-29) `[model]`
+**Status:** Accepted, pending the validation set. Resolves readiness L3 and L4.
+- **Builder:** `rarefied.aerof.case_builder` with the CLI `scripts/build_aerof_case.py`.
+  - **Inputs:** any SPARTA case directory, using the wall from its `.surf` and the row from `case.json` or the
+    manifest. `--sparta-stub` writes the SPARTA case from a manifest row first.
+  - **Outputs:** the mesh, then partitions and sower, the recipe decks (M14), SlipFixed z-planes (M16),
+    `run_aerof.sbatch` (cfarhat, whole nodes) and `postpro.sh`.
+  - **Wall match:** the mesh wall must equal the SPARTA wall to 1e-9 L.
+- **Gas:** a perfect gas with the DSMC gas's γ and R = k/m_mean. For air that is γ 1.4 and R 288.3; for argon,
+  5/3 and 208.2. Prandtl is 0.72 for air (Eucken gives 0.737) and 0.67 for argon.
+- **Viscosity:**
+  - **Why Sutherland:** AERO-F has no power law (only Constant, Sutherland, Prandtl μ∝T, Herschel–Bulkley).
+  - **Target:** the DSMC gas's viscosity. For air, N2/O2 VSS first Chapman–Enskog μ from `air.vss`, mixed by
+    Wilke (+2.4% vs Bird's μ_ref).
+  - **Fit:** a two-constant Sutherland fitted **per case** over [0.9 T∞, 1.05 T₀]. It minimizes the max
+    relative error, with errors below T_wall weighted ½ because the wall layer sets τ_w and q_w.
+  - **Typical errors:** 2–9% from wall to stagnation and ≤ 18% on the cold freestream side. A single fit over
+    150–8000 K would be off by 17%; the argon validation fit was off by −14% to +9%.
+  - **Recorded:** the fit and its errors go in `case.json` (`sutherland_fit`).
+- **Sizing:** Kn = λ∞/L, with L the largest extent. The rules are fitted to the argon runs that converged.
+  - **Farfield radius:** max(1.64, min(27.1 Kn, 25), 8 Kn) L. It reproduces 1.64 / 2.5 / 25 / 36.9 / 73.9 L at
+    Kn 0.01 / 0.1 / 1 / 5 / 10 and is monotone.
+  - **Far-field cell size:** max(0.05, Kn/20, farfield/160) L.
+  - **Partitions:** 24 × ceil(nodes / 100k), from 24 to 240.
+  - **dn:** `blmesh.first_cell_for(L, Re_L)`.
+- **Open:** the rules are validated only on the Mach 10 cylinder. The validation set (M19) checks them on sharp
+  shapes, at Mach 5 and across T_w.
+
+### Open items in section C: status
+- **Argon transport:** resolved. A two-constant Sutherland fit (2.235e-6, 275 K) to SPARTA's VHS
+  (ω = 0.734, μ_ref = 5.07e-5 Pa s at 1000 K) with Pr = 0.67.
+- **Far-field placement:** partly resolved, for the cylinder: max(table[Kn]·D, 8 λ∞). A continuous rule for
+  arbitrary Kn and shapes is still open.
+- **Kn set:** validation is now Kn 0.01, 0.1, 1, 5, 10 (plus a 0.25 benchmark), full cylinder, 2D one-layer.
+- **Argon constants:** m = 6.63e-26 kg (SPARTA `ar.species`), γ = 5/3, R = 208.24 J/kg/K.
 
 ---
 

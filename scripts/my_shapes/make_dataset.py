@@ -29,11 +29,15 @@ body-axis size whatever the orientation.
 Usage:
     python3 make_dataset.py            # 20 per family into ./dataset
     python3 make_dataset.py 5          # 5 per family (quick check)
+    python3 make_dataset.py 10 --families diamond_sharp --out dataset_sharp
+                                       # sharp-cornered diamonds, kept apart from
+                                       # dataset/ (SHARP_FAMILIES are opt-in)
 Deterministic: the same SEED gives the same dataset. Writing into an existing
 dataset/ overwrites same-named files and leaves others, so bump DATASET_DIR or
 clear it if you want a clean set.
 """
 
+import argparse
 import csv
 import json
 import os
@@ -45,7 +49,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-from my_shapes import FAMILIES, make, qa, to_geo, to_sparta
+from my_shapes import FAMILIES, SHARP_FAMILIES, make, qa, to_geo, to_sparta
 
 # ============================================================================
 # CONFIG
@@ -63,7 +67,7 @@ SIZE_RANGE = (0.8, 1.25)
 # Orientation, drawn per shape. The airfoil families get a realistic angle of
 # attack; everything else is an arbitrary shape with no preferred heading, so
 # it gets any orientation at all. Positive = nose-up (see rotate()).
-AIRFOIL_FAMILIES = ("naca4", "biconvex", "diamond")
+AIRFOIL_FAMILIES = ("naca4", "biconvex", "diamond", "diamond_sharp")
 AOA_RANGE_DEG = (-15.0, 15.0)
 ROTATION_RANGE_DEG = (0.0, 360.0)
 
@@ -109,6 +113,8 @@ def draw_shape(rng, family, max_tries=50):
     for _ in range(max_tries):
         params = FAMILIES[family](rng)
         r_nose = float(np.exp(rng.uniform(*np.log(R_NOSE_RANGE))))
+        if family in SHARP_FAMILIES:       # corners kept sharp: no nose radius
+            r_nose = 0.0
         try:
             X, tck = make(family, r_nose=r_nose, n_out=N_OUT, **dict(params))
         except (AssertionError, ValueError):
@@ -282,12 +288,27 @@ Reproducible from SEED = {seed} in `make_dataset.py`.
 
 
 def main():
-    n_per_family = N_PER_FAMILY
-    if len(sys.argv) > 1:
-        n_per_family = int(sys.argv[1])
+    # python make_dataset.py [N] [--families f1,f2] [--out DIR]
+    # With no options this rebuilds dataset/ exactly as before: every family
+    # except SHARP_FAMILIES, which must be asked for with --families.
+    # --out keeps a subset (e.g. the sharp diamonds) away from dataset/manifest.csv,
+    # which existing cases' case.json files point at.
+    ap = argparse.ArgumentParser(description="Build the my_shapes dataset.")
+    ap.add_argument("n_per_family", nargs="?", type=int, default=N_PER_FAMILY)
+    ap.add_argument("--families", default=None,
+                    help="comma-separated subset of: " + ", ".join(FAMILIES))
+    ap.add_argument("--out", default=DATASET_DIR, help="output directory")
+    args = ap.parse_args()
+    n_per_family = args.n_per_family
+    families = (args.families.split(",") if args.families
+                else [f for f in FAMILIES if f not in SHARP_FAMILIES])
+    unknown = [f for f in families if f not in FAMILIES]
+    if unknown:
+        ap.error("unknown families: " + ", ".join(unknown))
+    dataset_dir = os.path.abspath(args.out)
 
-    mesh_dir = os.path.join(DATASET_DIR, "meshes")
-    img_dir = os.path.join(DATASET_DIR, "images")
+    mesh_dir = os.path.join(dataset_dir, "meshes")
+    img_dir = os.path.join(dataset_dir, "images")
     os.makedirs(mesh_dir, exist_ok=True)
     os.makedirs(img_dir, exist_ok=True)
 
@@ -297,7 +318,7 @@ def main():
     rejected_total = 0
     t0 = time.time()
 
-    for family in FAMILIES:
+    for family in families:
         by_family[family] = []
         for i in range(n_per_family):
             params, r_nose, X, tck, report, rejected = draw_shape(rng, family)
@@ -341,15 +362,15 @@ def main():
                 by_family[family].append(X)
         print(f"{family:14s} {n_per_family} shapes")
 
-    manifest = os.path.join(DATASET_DIR, "manifest.csv")
+    manifest = os.path.join(dataset_dir, "manifest.csv")
     with open(manifest, "w", newline="") as fh:
         writer = csv.DictWriter(fh, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
 
-    save_gallery(by_family, os.path.join(DATASET_DIR, "gallery.png"))
+    save_gallery(by_family, os.path.join(dataset_dir, "gallery.png"))
 
-    with open(os.path.join(DATASET_DIR, "README.md"), "w") as fh:
+    with open(os.path.join(dataset_dir, "README.md"), "w") as fh:
         fh.write(README.format(
             n_per_family=n_per_family, n_total=len(rows), n_out=N_OUT,
             flow_outside=FLOW_OUTSIDE,
@@ -368,7 +389,7 @@ def main():
     print(f"size {sizes.min():.2f}-{sizes.max():.2f} m, "
           f"nose radius {1e3*noses.min():.1f}-{1e3*noses.max():.1f} mm, "
           f"{N_OUT} surface points each")
-    print(f"wrote {DATASET_DIR}/")
+    print(f"wrote {dataset_dir}/")
 
 
 if __name__ == "__main__":

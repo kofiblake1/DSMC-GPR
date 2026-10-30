@@ -79,6 +79,42 @@ datasets:
     confidence: verified
     regenerable: true
 
+  argon_cylinder_meshes:
+    description: >
+      Mach-10 argon cylinder, stage [4a] meshes for the four Knudsen numbers.
+      Structured transfinite O-grid, 256 x 128 = 32768 2D cells matching
+      Lofthouse's grid, wall spacing dn from Re_c < 1 at wall conditions.
+    cluster_path: /scratch/users/kofib/argon_cylinder_kn<KN>
+    local_path: null              # cluster-only; regenerate from config
+    format: >
+      per-case directory as circle_1m_mesh, plus simulations/<case>/ with a
+      GENERATED FluidFile (laminar argon; see aerof/fluidfile.py)
+    provenance:
+      case: config/cases/argon_cylinder_kn{0p002,0p01,0p05,0p25}.yaml
+      generator: tools/gen_argon_configs.py
+      command: >
+        CASE=config/cases/argon_cylinder_kn0p002.yaml
+        scripts/prep_aerof_case.sh
+      stage: "[4a]"
+      transport: >
+        FITTED two-constant Sutherland, SutherlandConstant = 2.235e-6,
+        SutherlandReferenceTemperature = 275, Pr = 0.67 -- fitted to the VHS
+        power law (omega=0.734, mu_ref=5.07e-5 @1000 K) Lofthouse's transport
+        matched, NOT room-temperature constants. Expect peak heating ~0.94x
+        Lofthouse's CFD by construction (handoff section 4).
+      notes: >
+        Mesh gate passes with zero problems at Kn=0.002: 196608 tets
+        (= 6 x 32768, both factors forced), dn 9.3305e-06 exactly as requested,
+        129 radial levels x 256 nodes each, growth 1.062433 +- 1.9e-6, 0
+        non-positive tets, partition balance 1.0000.
+        NOT YET CONVERGED: the first AERO-F attempt with Case2-derived solver
+        defaults failed at iteration 0 with negative pressure in the near-wall
+        cells around the whole circumference (2514 nodes, worst at Phi=1.4 deg,
+        all within 6.2e-4 m of the wall) -- the impulsive-start problem the
+        handoff section 5 anticipates. Solver settings are user-owned.
+    confidence: verified          # the MESH is verified; the SOLUTION is not
+    regenerable: true
+
   # ------------------------------------------------------------------
   # SPARTA-side inputs -- see the parent-repo CONFIRM items; NOT touched
   # by the stage [4a] fold-in. cluster_path for these remains open
