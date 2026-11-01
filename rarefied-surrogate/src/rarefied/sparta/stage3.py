@@ -118,7 +118,10 @@ def budget(counts, n_min=400, f_max=8, target_samples=2e6, min_steps=1000, nfreq
             "n_min": n_min, "target_raw_samples": target_samples}
 
 
-def hist_command(station_file, out, n_sample, nevery=10, weight="cell", start=None, species=None):
+EROT = {"ne": 200, "emax_K": 40000.0}     # erot/k_B histogram: 200 K bins to 40 000 K (+ overflow)
+
+
+def hist_command(station_file, out, n_sample, nevery=10, weight="cell", start=None, species=None, erot=False):
     """The single fix ave/histo_stations line (3D histograms in each station's
     wall frame; frames and geometry come from the station file). With `start`
     (the step the fix is defined on) its one output is at start + n_sample,
@@ -130,24 +133,27 @@ def hist_command(station_file, out, n_sample, nevery=10, weight="cell", start=No
     fid, pre, mix = "HS", "hist", ""
     if species:
         fid, pre, mix = "HS_" + species, "hist_" + species, " mix hs_" + species
-    return ("fix                 %s ave/histo_stations %d %d %d %s %g %g %d %s/%s weight %s%s%s"
+    return ("fix                 %s ave/histo_stations %d %d %d %s %g %g %d %s/%s weight %s%s%s%s"
             % (fid, nevery, n_sample // nevery, n_sample, station_file, HIST["lo"], HIST["hi"],
-               HIST["nbins"], out, pre, weight, mix, "" if start is None else " start %d" % start))
+               HIST["nbins"], out, pre, weight, mix,
+               (" erot %d %g" % (EROT["ne"], EROT["emax_K"])) if erot else "",
+               "" if start is None else " start %d" % start))
 
 
-def hist_commands(station_file, out, n_sample, species, nevery=10, weight="cell", start=None):
+def hist_commands(station_file, out, n_sample, species, nevery=10, weight="cell", start=None, erot=False):
     """Histogram fixes for a gas with species `species` (list of IDs) and the
     stations.json `hist_species` entries. One species: the single unfiltered fix
     (output hist.*). Several (air, decision M18): one fix per species, combined
     mass-weighted in post-processing (rarefied.moments.mixture); each fix holds its
     own dense per-rank grid, so sampling memory scales with the species count."""
     if len(species) == 1:
-        return (hist_command(station_file, out, n_sample, nevery, weight, start),
+        return (hist_command(station_file, out, n_sample, nevery, weight, start, erot=erot),
                 [{"species": species[0], "prefix": "hist"}])
     # filter-only mixtures (never used to insert particles); the explicit temp avoids SPARTA's
     # "streaming velocity and temperature cannot both be zero" check whatever the global defaults
     lines = ["mixture             hs_%s %s temp 300.0" % (sp, sp) for sp in species]
-    lines += [hist_command(station_file, out, n_sample, nevery, weight, start, species=sp) for sp in species]
+    lines += [hist_command(station_file, out, n_sample, nevery, weight, start, species=sp, erot=erot)
+              for sp in species]
     return "\n".join(lines), [{"species": sp, "prefix": "hist_" + sp} for sp in species]
 
 
@@ -175,8 +181,10 @@ def write_stage3(case_dir, row, stations, frames, rep, offset, n_decor, n_sample
     _st.write_station_file(stations, frames, os.path.join(case_dir, station_file))
     g = gas_spec(case_dir)
     gs = GAS.get(g["gas"])
+    # internal-energy moments + erot histogram for gases with rotation (readiness L21)
     hists, hist_species = hist_commands(station_file, out, n_sample, gs.names, nevery, weight,
-                                        start=None if start is None else start + n_decor)
+                                        start=None if start is None else start + n_decor,
+                                        erot=gs.name != "argon")
     for h in hist_species:
         h["mass"] = gs.masses[h["species"]]
     regions = ("\n".join(legacy_hist_commands(stations, frames, out, n_sample, nevery))

@@ -34,6 +34,11 @@ from (rho_cfd, a) -- the contract -- and equal (rho_dsmc, c) by linearity;
 Fluxes are mass-based: p_nn, tau and the translational energy flux e use rho (the flux
 functions get n = rho / m_ref, m = m_ref). Gin = (incoming mass flux) / m_ref, which is
 the number flux for a single-species gas; Min (kg/m^2/s) is stored with the histogram moments.
+e_in = the incoming half's translational energy flux (histogram and B): the wall heat flux with the
+diffuse-wall closure is e_in - 2 k T_w Gin; the full two-half `e` is biased on hot walls (readiness L20).
+Rotation (stage-3 files with the fix's erot sampling): `rot` = incoming number and rotational energy
+fluxes, T_rot,in (flux-weighted), q_rot = E_rot,in - Gamma_in k T_w (diffuse wall, 2 rot dof), the
+outgoing-half diagnostics and the erot histograms; total Ch = translational closure + q_rot (L21).
 """
 
 import json
@@ -60,7 +65,8 @@ def _hist_moments(pmf, c, rho, m):
     return {"Min": Min, "Gin": Min / m,
             "pn": rho * float((pmf * N * N).sum()),
             "pt": rho * float((pmf * np.where(inc, T * N, 0.0)).sum()),
-            "e": -rho * float((pmf * ke * N).sum())}
+            "e": -rho * float((pmf * ke * N).sum()),
+            "e_in": rho * float((pmf * np.where(inc, -ke * N, 0.0)).sum())}   # incoming half only
 
 
 def check_edges(fractions, edge_max=EDGE_MAX):
@@ -124,6 +130,17 @@ def build(sparta_case, cfd_json, station_set="stage3_00_thin", Ks=(3, 4, 5), var
                "n_species_dsmc": d["n_species"], "raw_species": d["raw_species"],
                "ref": {"u_slip": u_s, "T_cfd": T_c, "T_wall": T_wall},
                "hist_moments": _hist_moments(pmf, c, rho_d, m), "A": {}, "B": {}}
+        if "rot" in d:
+            # rotational wall energy flux, diffuse wall (2 rot dof): q_rot = E_rot,in - Gamma_in k T_w;
+            # T_rot,in = flux-weighted <erot>_in / k (the learnable scalar, with T_cfd as its base)
+            ri, ro = d["rot"]["in"], d["rot"]["out"]
+            row["rot"] = {"Gamma_in": ri["Gamma"], "E_rot_in": ri["E_rot"], "T_rot_in": ri["erot_flux_mean_K"],
+                          "T_rot_in_over_T_cfd": ri["erot_flux_mean_K"] / T_c,
+                          "q_rot": ri["E_rot"] - ri["Gamma"] * K_B * T_wall,
+                          "T_rot_out": ro["erot_flux_mean_K"], "erot_mean_in_K": ri["erot_mean_K"],
+                          "erot_mean_out_K": ro["erot_mean_K"], "E_vib_in": ri["E_vib"],
+                          "ehist_in": d["rot"]["ehist"][0].tolist(), "ehist_out": d["rot"]["ehist"][1].tolist(),
+                          "emax_K": d["rot"]["emax_K"]}
         for vs in var_scale:
             for K in Ks:
                 key = "v%g_K%d" % (vs, K)

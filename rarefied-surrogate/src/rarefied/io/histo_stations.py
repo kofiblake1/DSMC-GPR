@@ -5,6 +5,11 @@ the nonzero bins of its 3D (v_t, v_n, v_z) histogram as flat indices into an
 nb^3 grid (nb = nbins + 2: one below/above edge bin per axis), weighted counts
 (fnum x cell weight, i.e. physical molecules summed over samples) and raw
 particle counts.
+
+Version 2 (fix keyword `erot NE EMAX`): the header adds nmom, ne, emax and every station adds
+`emom` (2 x nmom: halves 0 = incoming v_n < 0, 1 = outgoing; moments S w, S w|v_n|, S w erot,
+S w|v_n| erot, S w|v_n| erot^2, S w evib, S w|v_n| evib) and `ehist` (2 x (ne + 1): weighted
+erot/k_B histogram on [0, emax] K, last bin = overflow).
 """
 
 import numpy as np
@@ -24,6 +29,11 @@ def read(path):
         raise ValueError("%s is not an ave/histo_stations file" % path)
     hdr = {k: (h[k].item() if k != "magic" else "HSTATION") for k in _HDR.names}
     off = _HDR.itemsize
+    nmom = ne = 0
+    if hdr["version"] >= 2:
+        nmom, ne = (int(x) for x in np.frombuffer(buf, "<i4", count=2, offset=off)); off += 8
+        hdr["emax"] = float(np.frombuffer(buf, "<f8", count=1, offset=off)[0]); off += 8
+        hdr["nmom"], hdr["ne"] = nmom, ne
     stations = []
     for _ in range(hdr["nstations"]):
         s = np.frombuffer(buf, _ST, count=1, offset=off)[0]; off += _ST.itemsize
@@ -31,10 +41,16 @@ def read(path):
         flat = np.frombuffer(buf, "<u4", count=nnz, offset=off); off += 4 * nnz
         w = np.frombuffer(buf, "<f8", count=nnz, offset=off); off += 8 * nnz
         raw = np.frombuffer(buf, "<u4", count=nnz, offset=off); off += 4 * nnz
-        stations.append({"id": int(s["id"]), "nnz": nnz, "total_weight": float(s["total_weight"]),
-                         "total_raw": int(s["total_raw"]), "normal": s["frame"][:2].copy(),
-                         "tangent": s["frame"][2:].copy(), "flat": flat.copy(),
-                         "weight": w.copy(), "raw": raw.copy()})
+        st = {"id": int(s["id"]), "nnz": nnz, "total_weight": float(s["total_weight"]),
+              "total_raw": int(s["total_raw"]), "normal": s["frame"][:2].copy(),
+              "tangent": s["frame"][2:].copy(), "flat": flat.copy(),
+              "weight": w.copy(), "raw": raw.copy()}
+        if nmom:
+            st["emom"] = np.frombuffer(buf, "<f8", count=2 * nmom, offset=off).reshape(2, nmom).copy()
+            off += 16 * nmom
+            st["ehist"] = np.frombuffer(buf, "<f8", count=2 * (ne + 1), offset=off).reshape(2, ne + 1).copy()
+            off += 16 * (ne + 1)
+        stations.append(st)
     if off != len(buf):
         raise ValueError("%s: %d trailing bytes" % (path, len(buf) - off))
     return hdr, stations

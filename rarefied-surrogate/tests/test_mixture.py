@@ -111,7 +111,42 @@ def main():
     G1 = H.dense(st, NB + 2)[1:-1, 1:-1, 1:-1]
     assert np.allclose(one["pmf"], G1 / G1.sum(), rtol=0, atol=1e-15)
     assert abs(one["m_mix"] / MASS["N2"] - 1) < 1e-12
+    check_v2()
     print("all mixture checks passed")
+
+
+def check_v2():
+    """Version-2 files (fix keyword erot): header nmom/ne/emax, per-station emom (2 x 7) and ehist
+    (2 x (ne+1)); mixture.Stations.internal sums species and returns fluxes / temperatures."""
+    nb, ne, emax = NB + 2, 50, 10000.0
+    d = tempfile.mkdtemp()
+    k = K_B
+    for sp, Trot in (("N2", 800.0), ("O2", 800.0)):
+        G = maxwell_counts(MASS[sp], NDEN[sp], (U, 0.0, 0.0))
+        flat = np.flatnonzero(G.ravel()).astype("<u4")
+        hdr = np.zeros(1, H._HDR); hdr[0] = (b"HSTATION", 2, 5000, NS, LO, HI, NB, nb, 1, 1)
+        st = np.zeros(1, H._ST); st[0] = (0, len(flat), G.sum(), len(flat), (0.0, 1.0, 1.0, 0.0))
+        W = NDEN[sp] * NS * AREA                      # molecules summed over samples
+        gin, gout = 3.0e5, 2.0e5                      # S w|v_n| per half (arbitrary)
+        er = k * Trot                                 # mean erot (2 dof) = k T_rot
+        mom = np.array([[W / 2, W * gin, W / 2 * er, W * gin * er, W * gin * er * er * 2, 0, 0],
+                        [W / 2, W * gout, W / 2 * er, W * gout * er, W * gout * er * er * 2, 0, 0]], "<f8")
+        eh = np.zeros((2, ne + 1), "<f8"); eh[:, 4] = W / 2
+        with open(os.path.join(d, "hist_%s.5000.bin" % sp), "wb") as f:
+            f.write(hdr.tobytes()); f.write(np.array([7, ne], "<i4").tobytes()); f.write(np.array([emax], "<f8").tobytes())
+            f.write(st.tobytes()); f.write(flat.tobytes()); f.write(G.ravel()[flat].astype("<f8").tobytes())
+            f.write(np.ones(len(flat), "<u4").tobytes()); f.write(mom.tobytes()); f.write(eh.tobytes())
+    meta = {"sample_steps": [0, 5000],
+            "hist_species": [{"species": sp, "prefix": "hist_" + sp, "mass": MASS[sp]} for sp in MASS]}
+    mix = MX.Stations(d, meta)
+    out = mix.station(0, AREA)
+    ri = out["rot"]["in"]
+    ntot = sum(NDEN.values())
+    assert abs(ri["Gamma"] / (ntot * 3.0e5) - 1) < 1e-12, ri["Gamma"]
+    assert abs(ri["erot_flux_mean_K"] / 800.0 - 1) < 1e-12 and abs(ri["erot_mean_K"] / 800.0 - 1) < 1e-12
+    assert out["rot"]["ehist"].shape == (2, ne + 1) and out["rot"]["emax_K"] == emax
+    print("v2 internal-energy block: Gamma_in %.4g, T_rot,in %.1f K (expected %.4g, 800)" % (
+        ri["Gamma"], ri["erot_flux_mean_K"], ntot * 3.0e5))
 
 
 if __name__ == "__main__":

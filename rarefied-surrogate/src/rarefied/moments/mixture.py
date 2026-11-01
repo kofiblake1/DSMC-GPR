@@ -92,4 +92,25 @@ class Stations:
                "n_species": n_sp, "raw_species": raw}
         if number_pmf:
             out["pmf_number"] = Wn / Wn.sum() if Wn.sum() > 0 else Wn
+        if "emom" in self.files[self.species[0][0]][1][self.index[sid]]:
+            out["rot"] = self.internal(sid, area)
         return out
+
+    def internal(self, sid, area):
+        """Internal-energy sampling (fix keyword erot, version-2 files), species summed (energies are
+        per molecule, so no mass weighting). Halves: 0 incoming (v_n < 0), 1 outgoing. Per unit area
+        and time: Gamma_h = S w|v_n| / (N A), E_rot_h = S w|v_n| erot / (N A) (flux-weighted, i.e. the
+        rotational energy the half carries through the station); n_h = S w / (N A); <erot>_h = density-
+        weighted mean; ehist = species-summed weighted erot/k_B histogram (2 x (ne + 1))."""
+        ns = self.hdr["nsamples"] * area
+        M = sum(self.files[sp][1][self.index[sid]]["emom"] for sp, _, _ in self.species)
+        Hs = sum(self.files[sp][1][self.index[sid]]["ehist"] for sp, _, _ in self.species)
+        k = 1.380649e-23
+        half = []
+        for h in (0, 1):
+            m = M[h]
+            half.append({"n": m[0] / ns, "Gamma": m[1] / ns, "E_rot": m[3] / ns, "E_vib": m[6] / ns,
+                         "erot_mean_K": m[2] / m[0] / k if m[0] > 0 else float("nan"),
+                         "erot_flux_mean_K": m[3] / m[1] / k if m[1] > 0 else float("nan"),
+                         "erot_flux_rms_K": np.sqrt(m[4] / m[1]) / k if m[1] > 0 else float("nan")})
+        return {"in": half[0], "out": half[1], "ehist": Hs, "emax_K": self.hdr["emax"], "ne": self.hdr["ne"]}
