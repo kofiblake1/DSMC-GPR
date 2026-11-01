@@ -148,4 +148,6 @@ def half_fluxes(h_in, h_out, n_i, m):
     return {"Gin": -n_i * half_moment(h_in, 0, 1, 0),
             "pn": m * n_i * tot(0, 2, 0),
             "pt": m * n_i * half_moment(h_in, 1, 1, 0),
-            "e": -0.5 * m * n_i * (tot(2, 1, 0) + tot(0, 3, 0) + tot(0, 1, 2))}
+            "e": -0.5 * m * n_i * (tot(2, 1, 0) + tot(0, 3, 0) + tot(0, 1, 2)),
+            "e_in": -0.5 * m * n_i * (half_moment(h_in, 2, 1, 0) + half_moment(h_in, 0, 3, 0)
+                                      + half_moment(h_in, 0, 1, 2))}

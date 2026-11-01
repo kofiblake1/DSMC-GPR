@@ -129,7 +129,8 @@ cd $D
   for f in $FIELDS; do
     ls results/$f.bin* >/dev/null 2>&1 || { echo "no results/$f.bin*"; continue; }   # cluster-split: <f>.bin1 ...
     %(sower)s -fluid -merge -con $ROOT/data/fluidmodel.con -mesh $ROOT/data/fluidmodel.msh \\
-      -result results/$f.bin -output postpro/$f -name $f -quiet > /dev/null 2>&1 || echo "merge $f failed"
+      -result results/$f.bin -output postpro/$f -name $f -width 18 -precision 10 -quiet > /dev/null 2>&1 \\
+      || echo "merge $f failed"      # sower's default -precision 4 quantizes wall gradients (v08: q_w in 15 percent steps)
   done )
 ( cd %(repo)s && source env.sh >/dev/null 2>&1 && PYTHONPATH=src:${PYTHONPATH:-} python3 - <<PY
 from rarefied.aerof import ppwall

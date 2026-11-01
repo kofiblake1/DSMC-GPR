@@ -267,10 +267,13 @@ def station_features(P, nodef, manifest, pf, D, n_mc=4000, seed=0, U_dir=(1.0, 0
     return rows
 
 
-def extract(aerof_root, sim, sparta_case, station_set="stage3_00_thin", U_dir=(1.0, 0.0), D=0.3048,
+def extract(aerof_root, sim, sparta_case, station_set="stage3_00_thin", U_dir=(1.0, 0.0), D=None,
             postpro=None, out_tag=""):
-    """Everything for one (AERO-F case, SPARTA case) pair; writes cfd_stations.{json,npz}."""
+    """Everything for one (AERO-F case, SPARTA case) pair; writes cfd_stations.{json,npz}.
+    D = the reference length L (default: the AERO-F case's `ref_length`; argon cylinder 0.3048 m)."""
     case = json.load(open(os.path.join(aerof_root, "case.json")))
+    if D is None:
+        D = float(case.get("ref_length", 0.3048))
     flow = case["flow"]
     top = os.path.join(aerof_root, "sources", sim + ".top")
     pp = postpro or os.path.join(aerof_root, "simulations", sim, "postpro")

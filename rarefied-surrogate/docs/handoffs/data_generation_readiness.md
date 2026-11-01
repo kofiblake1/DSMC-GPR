@@ -267,6 +267,24 @@ Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run dir
   - Thick stations let collisions, including rotation–translation exchange, change the re-emitted half
     before it is sampled.
 
+**Update 2026-10-30: v08 end to end (first air case through every stage)**
+- **AERO-F:** `build_aerof_case.py` built 152k nodes on 48 ranks, farfield 1.7 L; Sutherland error 4.8%
+  wall to stagnation.
+  - **Step 1 stalled:** GMRES failed at CFL 25 and the CFL fell to its 0.5 floor, leaving the residual at
+    2e-4 at the 500-iteration cap. This case's wall (2500 K) is hotter than T₀ (1124 K).
+  - **Step 2 recovered:** 1e-7 at iteration 907, 406 iterations, 28 fail-safes, 11 min.
+  - **Gate implication:** a stalled step 1 is not a failure by itself; judge the case on step 2 (M17).
+- **Targets:** `scripts/case_targets.py` is the new generic per-case driver (extraction, targets,
+  `targets.png`), set `stage3_00_thin_dt`. Errors vs the DSMC surface, % of peak:
+  - **Histogram:** Cp 1.0, Cf 3.2, Ch 2.9 (diffuse-wall closure).
+  - **Hermite B, CFD density (contract):** v1 K≥4 gives 1.0 / 3.2 / 2.9, so truncation adds nothing.
+    K3 gives Ch 3.3; v2 K3 gives Ch 16.
+  - **Hermite A:** Ch 13–66%, so the full-range fit is not usable for energy on this hot wall.
+  - **Without the density term:** Cp would be off by 10%.
+- **Density ratio ρ_dsmc/ρ_cfd:** 0.69–0.98 on the windward side, up to 5.2 in the base.
+- **NS no-slip wall vs DSMC:** Cp 11%, Cf about 1.8×, Ch about 2× (about 1.5× counting only NS's
+  translational conduction share, Eucken 0.77). Same signs and shapes.
+
 **Blockers** (decide or fix before launching):
 - **L1 Validation scope vs campaign scope.** Everything above is validated for **argon, Mach 10, T_w 500 K,
   T∞ 200 K, a 0.3048 m cylinder**. The campaign is **air**, Mach 5–10, T_w up to 2500 K, T∞ 187–359 K, sharp
@@ -376,5 +394,26 @@ Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run dir
   - **Energy:** the full two-half energy flux still misses SPARTA's wall value by up to 13% on this
     2500 K wall. The re-emitted half changes within even a 0.25 λ layer (rotation–translation exchange), so
     the Ch target should use the incoming half plus the wall closure, which is modality B.
+- **L21 Rotational energy is about 35% of the wall energy flux (v08).**
+  - **Measurement:** SPARTA's surface etot − ke gives a rotational flux of 0.53× the translational flux at
+    every windward station. Equilibrium kinetic theory gives 0.5 (kT vs 2kT per molecule).
+  - **Consistency:** NS with γ 1.4 conducts translational + rotational energy, so it must be compared with
+    DSMC etot, not ke.
+  - **Comparison:** NS / DSMC total is 1.34 at the peak and 1.50 over the windward side; Cf peak ratio 1.84.
+  - **Impact:** this contradicts M18 decision 3 ("translational only"). It needs a decision on how the Ch
+    target includes rotation.
+  - *Resolved 2026-10-30 (M18 revision):*
+    - The `erot` sampling was added to the fix. SPARTA was rebuilt, with BIGBIG kept; the old binary is
+      `spa_mpi.bak_20261030`.
+    - `stage3.py` adds the keyword for gases with rotation.
+    - Targets carry `rot`.
+    - `case_targets.py --ch total` plots the total.
+    - v08 set `stage3_00_thin_rot`: q_rot within 4.8% of the surface erot, and total Ch within 3.6% of etot.
+- **L22 AERO-F xpost precision.**
+  - **Problem:** `sower -merge` defaults to `-precision 4`, i.e. 5 significant figures. At 2500 K that
+    quantized NS q_w into steps of about 15% of its peak.
+  - **Fix:** the builder's `postpro.sh` now merges with `-width 18 -precision 10`, and v08 has been
+    re-merged.
+  - **Still to redo:** the argon cases' wall gradients (T ≈ 500 K, steps of 0.01 K) should be re-merged too.
 - **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
   `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.

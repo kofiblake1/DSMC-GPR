@@ -396,6 +396,21 @@ Further decisions:
   - **Moments:** use the mass density ρ (and the mean molecular mass) in place of m·n.
 - **Decision 3, energy:** wall energy flux and Ch are **translational only**. Rotational and vibrational
   contributions are neglected at these low densities, and the DSMC reference is compared on the same basis.
+  - **Revised 2026-10-30 (readiness L21):** decision 3 is withdrawn.
+  - **Why:** on v08, rotation carries about 35% of the wall energy flux (SPARTA surface etot − ke =
+    0.53 × ke). NS at γ 1.4 conducts translational + rotational energy.
+  - **New definition: Ch = total = translational + rotational.** The translational part is the Hermite (B)
+    incoming half with the diffuse closure. The rotational part is q_rot = E_rot,in − Γ_in k T_w, from new
+    per-station rotational moments.
+  - **Learned rotational scalar:** T_rot,in (flux-weighted), relative to T_cfd.
+  - **Recorded data:** `fix ave/histo_stations ... erot NE EMAX` writes flux-weighted moments and a 1D erot
+    histogram per half; output format version 2.
+  - **v08 check:** q_rot matches SPARTA surface erot to 4.8% of peak (windward-integrated 1.031). Total Ch
+    from Hermite B K≥4 + q_rot is within 3.6% of etot. T_rot,in/T_cfd is 0.83–0.87 windward and about 0.5
+    in the base.
+  - **Distribution shape:** incoming erot is a mixture (⟨e²⟩/⟨e⟩² = 2.16–2.32; an exponential gives 2).
+    It is irrelevant for a diffuse wall, but it matters if partial or CLL accommodation is introduced.
+  - **Still off:** vibration (`vibrate no`). Theory discussion: `docs/handoffs/internal_energy_handoff.md`.
 - **Consequences:**
   - **Generalize:** targets, slip/jump (air γ, Pr, VSS mean free path) and `aerof/stations.py`; all of these are
     argon-specific today.
