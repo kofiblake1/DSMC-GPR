@@ -15,6 +15,8 @@ Targets (CFD-density contract, M11; density = mass density, M18):
   factored form; A_abs_<key>, B_in_abs_<key>, B_out_abs_<key> = ratio x shape, the
   density-absolute coefficients that reproduce the DSMC fluxes with rho_cfd.
   density_ratio is kept for reference.
+  theta_r = (T_rot,in - T_cfd) / T_cfd, the rotational target (one scalar per station); q_rot is rebuilt
+  from it (reconstruct.flux.q_rot_from_theta), never learned directly.
 Diagnostics (not inputs): station angle, the histogram's own moments, the DSMC surface values.
 """
 
@@ -54,7 +56,10 @@ def case_rows(case_name, row, cfd, targets, L):
              "dTds_L_Tinf": c["dTds"] * L / T_inf,
              "Cp_cfd": (c["p_w"] - p_inf) / q, "Cf_cfd": -c["tau_w"] / q, "Ch_cfd": c["q_w"] / e,
              "density_ratio": t["density_ratio"], "density_ratio_noslip": t["density_ratio_noslip"],
-             "log_density_ratio": float(np.log(t["density_ratio"]))}
+             "log_density_ratio": float(np.log(t["density_ratio"])),
+             # rotational target (rotational_target_handoff.md): theta_r = (T_rot,in - T_cfd) / T_cfd;
+             # NaN for cases sampled without the fix's erot moments (argon; pre-2026-10-30 air sets)
+             "theta_r": float(t["rot"]["theta_r"]) if "rot" in t and "theta_r" in t["rot"] else float("nan")}
         for key, v in t["A"].items():
             r["A_" + key] = np.array(v["coef"]).ravel()
             if "coef_abs" in v:

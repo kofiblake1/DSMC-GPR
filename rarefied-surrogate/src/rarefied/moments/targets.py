@@ -36,9 +36,12 @@ functions get n = rho / m_ref, m = m_ref). Gin = (incoming mass flux) / m_ref, w
 the number flux for a single-species gas; Min (kg/m^2/s) is stored with the histogram moments.
 e_in = the incoming half's translational energy flux (histogram and B): the wall heat flux with the
 diffuse-wall closure is e_in - 2 k T_w Gin; the full two-half `e` is biased on hot walls (readiness L20).
-Rotation (stage-3 files with the fix's erot sampling): `rot` = incoming number and rotational energy
-fluxes, T_rot,in (flux-weighted), q_rot = E_rot,in - Gamma_in k T_w (diffuse wall, 2 rot dof), the
-outgoing-half diagnostics and the erot histograms; total Ch = translational closure + q_rot (L21).
+Rotation (stage-3 files with the fix's erot sampling; rotational_target_handoff.md): `rot` = incoming
+number and rotational energy fluxes, T_rot,in = <e_rot>_in / k (flux-weighted, number-weighted, species
+summed), the learned target theta_r = (T_rot,in - T_cfd) / T_cfd, the DSMC check value
+q_rot = Gamma_in k (T_rot,in - T_w) (diffuse wall, 2 rot dof), outgoing-half diagnostics and the erot
+histograms. q_rot is NOT a target: at deployment it is rebuilt from the predicted theta_r with
+reconstruct.flux.q_rot_from_theta; total Ch = translational closure + q_rot (L21).
 """
 
 import json
@@ -136,6 +139,7 @@ def build(sparta_case, cfd_json, station_set="stage3_00_thin", Ks=(3, 4, 5), var
             ri, ro = d["rot"]["in"], d["rot"]["out"]
             row["rot"] = {"Gamma_in": ri["Gamma"], "E_rot_in": ri["E_rot"], "T_rot_in": ri["erot_flux_mean_K"],
                           "T_rot_in_over_T_cfd": ri["erot_flux_mean_K"] / T_c,
+                          "theta_r": (ri["erot_flux_mean_K"] - T_c) / T_c,     # the learned rotational target
                           "q_rot": ri["E_rot"] - ri["Gamma"] * K_B * T_wall,
                           "T_rot_out": ro["erot_flux_mean_K"], "erot_mean_in_K": ri["erot_mean_K"],
                           "erot_mean_out_K": ro["erot_mean_K"], "E_vib_in": ri["E_vib"],
