@@ -562,3 +562,22 @@ def fast_heat_flux_from_3D_hermite_fit(fit, n_i, m_spec=None):
 
     output *= 0.5 * m_spec * n_i / (std_T * std_N * std_Z)
     return output
+
+
+# ---- rotational wall energy flux (rotational_target_handoff.md; DECISIONS M18 revision) ----
+
+K_BOLTZMANN = 1.380649e-23
+
+
+def q_rot_from_theta(theta_r, T_cfd, Gamma_in, T_w, zeta_rot=2.0):
+    """Rotational energy flux into a fully diffuse wall (accommodation 1), from the learned target
+    theta_r = (T_rot,in - T_cfd) / T_cfd:  q_rot = Gamma_in (zeta_rot / 2) k (T_rot,in - T_w),
+    T_rot,in = T_cfd (1 + theta_r). Gamma_in = incoming number flux [1/m^2/s] (at deployment, the
+    model's own, e.g. Hermite (B) incoming half). zeta_rot = 2 for N2 and O2. W/m^2, positive into the wall."""
+    return Gamma_in * 0.5 * zeta_rot * K_BOLTZMANN * (T_cfd * (1.0 + theta_r) - T_w)
+
+
+def q_wall_total(q_trans, q_rot):
+    """Total wall energy flux (translational + rotational), the Ch quantity consistent with NS at
+    gamma = 1.4 and SPARTA compute surf etot (vibration off)."""
+    return q_trans + q_rot
