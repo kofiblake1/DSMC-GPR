@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Rotational wall energy flux via T_rot,in on one case (docs/handoffs/rotational_target_handoff.md).
 
-    python3 scripts/v08_rot_test.py [--sparta S] [--aerof R] [--set stage3_00_thin_rot] [--key v1_K4]
+    python3 scripts/rot_check.py [--sparta S] [--aerof R] [--set stage3_00_thin] [--key v1_K4]
+
+Also imported by scripts/case_gates.py (compute()).
 
 Needs the stage-3 set sampled with the fix's erot moments and <R>/targets.json built on it
 (scripts/case_targets.py --set <set>). Per station:
@@ -34,25 +36,19 @@ K_B = 1.380649e-23
 SCR = os.environ.get("SCRATCH", "")
 
 
-def main():
-    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--sparta", default=os.path.join(SCR, "air_validation_v1/sparta/v08_fourier_blob_4"))
-    ap.add_argument("--aerof", default=os.path.join(SCR, "air_validation_v1/aerof/v08_fourier_blob_4"))
-    ap.add_argument("--set", default="stage3_00_thin_rot")
-    ap.add_argument("--key", default="v1_K4")
-    a = ap.parse_args()
-    D, R = a.sparta, a.aerof
+def compute(D, R, set_="stage3_00_thin", key="v1_K4"):
+    """Per-station rotational check rows and the summary (see the module docstring)."""
     row = json.load(open(os.path.join(D, "case.json")))["row"]
-    meta = json.load(open(os.path.join(D, "out", a.set, "stations.json")))
+    meta = json.load(open(os.path.join(D, "out", set_, "stations.json")))
     tj = json.load(open(os.path.join(R, "targets.json")))
-    if tj.get("station_set") != a.set:
-        raise SystemExit("targets.json is for set %s, not %s" % (tj.get("station_set"), a.set))
+    if tj.get("station_set") != set_:
+        raise SystemExit("targets.json is for set %s, not %s" % (tj.get("station_set"), set_))
     tg = {t["station"]: t for t in tj["stations"]}
     cfd = {c["station"]: c for c in json.load(open(os.path.join(R, "cfd_stations.json")))["stations"]}
     cg = json.load(open(os.path.join(D, "case_gas.json")))
     P = stage2.read_surf(os.path.join(D, cg["surf"]))
     seglen = np.linalg.norm(np.roll(P, -1, axis=0) - P, axis=1)
-    S, nd = HSC.surf_window(os.path.join(D, "out", a.set), *meta["sample_steps"])
+    S, nd = HSC.surf_window(os.path.join(D, "out", set_), *meta["sample_steps"])
     col = {k: i for i, k in enumerate(HSC.SURF)}
     Tw = float(row["T_wall_K"])
     e_inf = 0.5 * row["rho_inf"] * row["U_inf"] ** 3
@@ -68,13 +64,16 @@ def main():
         ke = float((S[hit, col["ke"]] * L).sum() / L.sum())
         et = float((S[hit, col["etot"]] * L).sum() / L.sum())
         erot = et - ke
+        nh, th = np.array(sm["normal"]), np.array(sm["tangent"])
+        trac = np.array([((S[hit, col["px"]] + S[hit, col["shx"]]) * L).sum(), ((S[hit, col["py"]] + S[hit, col["shy"]]) * L).sum()]) / L.sum()
+        q_inf, p_inf = 0.5 * row["rho_inf"] * row["U_inf"] ** 2, row["n_inf"] * K_B * row["T_inf_K"]
         T_surf = Tw + erot / (K_B * nfi)
         r = t["rot"]
         T_cfd = t["ref"]["T_cfd"]
         T_stat = r["T_rot_in"]
         theta = (T_stat - T_cfd) / T_cfd
         q_rot_dsmc = r["Gamma_in"] * K_B * (T_stat - Tw)
-        mo = t["B"][a.key]["moments"]                   # Hermite (B) with the CFD density (contract)
+        mo = t["B"][key]["moments"]                   # Hermite (B) with the CFD density (contract)
         G_B = mo["Gin"]
         q_rot_dep = F.q_rot_from_theta(theta, T_cfd, G_B, Tw)
         q_trans = mo["e_in"] - 2 * K_B * Tw * G_B
@@ -83,13 +82,55 @@ def main():
                      "Gamma_in_surf": nfi, "Gamma_in_stat": r["Gamma_in"], "Gamma_in_B": G_B,
                      "Ch_rot_dsmc": erot / e_inf, "Ch_trans_dsmc": ke / e_inf, "Ch_total_dsmc": et / e_inf,
                      "Ch_rot_stat": q_rot_dsmc / e_inf, "Ch_rot_dep": q_rot_dep / e_inf,
-                     "Ch_trans_B": q_trans / e_inf, "Ch_total_dep": F.q_wall_total(q_trans, q_rot_dep) / e_inf})
+                     "Ch_trans_B": q_trans / e_inf, "Ch_total_dep": F.q_wall_total(q_trans, q_rot_dep) / e_inf,
+                     "Cp_dsmc": (-float(trac @ nh) - p_inf) / q_inf, "Cp_B": (mo["pn"] - p_inf) / q_inf,
+                     "Cf_dsmc": -float(trac @ th) / q_inf, "Cf_B": mo["pt"] / q_inf,
+                     "corner": bool(sm.get("corner", False))})
     rows.sort(key=lambda x: x["phi"])
     g = lambda key: np.array([x[key] for x in rows])
     phi, wind = g("phi"), g("windward").astype(bool)
     pk = np.abs(g("Ch_total_dsmc")).max()
     err = lambda a_, b_: 100 * np.abs(g(a_) - g(b_)) / pk
 
+    W = lambda k_: g(k_)[wind].sum()
+    summ = {
+        "peak_abs_Ch_total": pk,
+        "max_err_pct": {"q_rot_stat_vs_erot": err("Ch_rot_stat", "Ch_rot_dsmc").max(),
+                        "q_rot_dep_vs_erot": err("Ch_rot_dep", "Ch_rot_dsmc").max(),
+                        "q_w_dep_vs_etot": err("Ch_total_dep", "Ch_total_dsmc").max(),
+                        "q_trans_B_vs_ke": err("Ch_trans_B", "Ch_trans_dsmc").max()},
+        "T_rot_in_stat_vs_surf_pct": {"max_abs": float(np.max(np.abs(g("T_rot_in_stat") / g("T_rot_in_surf") - 1)) * 100),
+                                      "windward_max_abs": float(np.max(np.abs(g("T_rot_in_stat")[wind] /
+                                                                              g("T_rot_in_surf")[wind] - 1)) * 100)},
+        "windward_integrated": {"Ch_rot_dsmc": W("Ch_rot_dsmc"), "Ch_rot_stat": W("Ch_rot_stat"),
+                                "Ch_rot_dep": W("Ch_rot_dep"), "Ch_total_dsmc": W("Ch_total_dsmc"),
+                                "Ch_total_dep": W("Ch_total_dep"), "rot_over_trans_dsmc": W("Ch_rot_dsmc") / W("Ch_trans_dsmc")},
+        # Cp, Cf, translational Ch of Hermite (B) with the CFD density, windward non-corner max, % of each peak
+        "B_vs_surface_windward_pct": {
+            q: float(100 * np.max(np.abs(g(q + "_B") - g(q + "_dsmc"))[wind & ~g("corner").astype(bool)])
+                     / np.max(np.abs(g(q + "_dsmc")))) for q in ("Cp", "Cf")},
+        "theta_r_range": [float(g("theta_r").min()), float(g("theta_r").max())],
+        "theta_r_range_windward": [float(g("theta_r")[wind].min()), float(g("theta_r")[wind].max())],
+        "T_rot_minus_T_cfd_range_K": [float((g("T_rot_in_stat") - g("T_cfd")).min()),
+                                      float((g("T_rot_in_stat") - g("T_cfd")).max())],
+        "Gamma_B_over_stat_range": [float((g("Gamma_in_B") / g("Gamma_in_stat")).min()),
+                                    float((g("Gamma_in_B") / g("Gamma_in_stat")).max())],
+    }
+    return rows, summ, nd, Tw
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--sparta", default=os.path.join(SCR, "air_validation_v1/sparta/v08_fourier_blob_4"))
+    ap.add_argument("--aerof", default=os.path.join(SCR, "air_validation_v1/aerof/v08_fourier_blob_4"))
+    ap.add_argument("--set", default="stage3_00_thin_rot")
+    ap.add_argument("--key", default="v1_K4")
+    a = ap.parse_args()
+    D, R = a.sparta, a.aerof
+    rows, summ, nd, Tw = compute(D, R, a.set, a.key)
+    g = lambda key: np.array([x[key] for x in rows])
+    phi, wind = g("phi"), g("windward").astype(bool)
+    pk = summ["peak_abs_Ch_total"]
     print("%s, set %s: %d stations (%d windward), %d surf dumps; T_w %.0f K; errors = |dCh| as %% of peak "
           "|Ch_total| %.4f" % (os.path.basename(D), a.set, len(rows), wind.sum(), nd, Tw, pk))
     print(" st   Phi | T_rot,in surf  stat   d%%  | theta_r  T_rot-T_cfd | Ch_rot DSMC  stat  dep  (err stat/dep) |"
@@ -103,26 +144,6 @@ def main():
                           100 * abs(x["Ch_rot_dep"] - x["Ch_rot_dsmc"]) / pk,
                           x["Ch_total_dsmc"], x["Ch_total_dep"], 100 * abs(x["Ch_total_dep"] - x["Ch_total_dsmc"]) / pk,
                           x["Gamma_in_B"] / x["Gamma_in_stat"]))
-    W = lambda key: g(key)[wind].sum()
-    summ = {
-        "peak_abs_Ch_total": pk,
-        "max_err_pct": {"q_rot_stat_vs_erot": err("Ch_rot_stat", "Ch_rot_dsmc").max(),
-                        "q_rot_dep_vs_erot": err("Ch_rot_dep", "Ch_rot_dsmc").max(),
-                        "q_w_dep_vs_etot": err("Ch_total_dep", "Ch_total_dsmc").max(),
-                        "q_trans_B_vs_ke": err("Ch_trans_B", "Ch_trans_dsmc").max()},
-        "T_rot_in_stat_vs_surf_pct": {"max_abs": float(np.max(np.abs(g("T_rot_in_stat") / g("T_rot_in_surf") - 1)) * 100),
-                                      "windward_max_abs": float(np.max(np.abs(g("T_rot_in_stat")[wind] /
-                                                                              g("T_rot_in_surf")[wind] - 1)) * 100)},
-        "windward_integrated": {"Ch_rot_dsmc": W("Ch_rot_dsmc"), "Ch_rot_stat": W("Ch_rot_stat"),
-                                "Ch_rot_dep": W("Ch_rot_dep"), "Ch_total_dsmc": W("Ch_total_dsmc"),
-                                "Ch_total_dep": W("Ch_total_dep"), "rot_over_trans_dsmc": W("Ch_rot_dsmc") / W("Ch_trans_dsmc")},
-        "theta_r_range": [float(g("theta_r").min()), float(g("theta_r").max())],
-        "theta_r_range_windward": [float(g("theta_r")[wind].min()), float(g("theta_r")[wind].max())],
-        "T_rot_minus_T_cfd_range_K": [float((g("T_rot_in_stat") - g("T_cfd")).min()),
-                                      float((g("T_rot_in_stat") - g("T_cfd")).max())],
-        "Gamma_B_over_stat_range": [float((g("Gamma_in_B") / g("Gamma_in_stat")).min()),
-                                    float((g("Gamma_in_B") / g("Gamma_in_stat")).max())],
-    }
     print(json.dumps(summ, indent=1))
     json.dump({"rows": rows, "summary": summ, "set": a.set, "key": a.key}, open(os.path.join(R, "rot_test.json"), "w"),
               indent=1, default=float)

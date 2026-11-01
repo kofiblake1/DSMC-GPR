@@ -24,14 +24,28 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from rarefied.aerof import case_builder as CB  # noqa: E402
 
 
+def numeric_row(row):
+    """Manifest row with numbers as floats (csv gives strings)."""
+    out = {}
+    for k, v in row.items():
+        try:
+            out[k] = float(v)
+        except (TypeError, ValueError):
+            out[k] = v
+    return out
+
+
 def sparta_stub(row, sparta_root):
     from rarefied.sparta import deck_air
     d = os.path.join(sparta_root, row["case"])
     if not os.path.exists(os.path.join(d, "case_gas.json")):
         deck_air.write_case(row, d, gas="air")
-    if not os.path.exists(os.path.join(d, "case.json")):
-        with open(os.path.join(d, "case.json"), "w") as f:
-            json.dump({"row": row, "source": "build_aerof_case --sparta-stub"}, f, indent=1)
+    p = os.path.join(d, "case.json")
+    old = json.load(open(p)) if os.path.exists(p) else {}
+    if not old or any(isinstance(v, str) and k not in ("case", "shape", "family", "shape_manifest", "dt_limiter",
+                                                          "set", "role") for k, v in old.get("row", {}).items()):
+        with open(p, "w") as f:
+            json.dump({"row": numeric_row(row), "source": "build_aerof_case --sparta-stub"}, f, indent=1)
     return d
 
 
