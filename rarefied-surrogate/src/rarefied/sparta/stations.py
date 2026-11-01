@@ -93,10 +93,44 @@ def _turns(P):
     return np.degrees(np.arctan2(ein[:, 0] * e[:, 1] - ein[:, 1] * e[:, 0], (ein * e).sum(1)))
 
 
-def _partition(P, delta, n_stations, offset, sharp_deg, corner_len):
+def _split_turning(out, P, delta, max_turn_deg):
+    """Split every non-corner station whose wall turns by more than max_turn_deg (sum of |turn| at its
+    interior vertices) into k = ceil(turn / max_turn_deg) pieces of equal turning, k limited so each
+    piece is >= delta long and >= 1 segment. A rounded small-radius nose (no single vertex past
+    sharp_deg) otherwise lands in one equal-arc station whose wall normal swings by up to ~180 deg, and
+    its histogram, in one frame, mixes two faces (v03 biconvex: 149 deg in one station; readiness L23)."""
+    if not max_turn_deg:
+        return out
+    n = len(P)
+    turn = np.abs(_turns(P))
+    seg_len = np.linalg.norm(np.roll(P, -1, axis=0) - P, axis=1)
+    res = []
+    for seg, corner in out:
+        tv = turn[seg[1:] % n] if len(seg) > 1 else np.zeros(0)        # interior vertices
+        tot = float(tv.sum())
+        if corner or tot <= max_turn_deg or len(seg) < 2:
+            res.append((seg, corner))
+            continue
+        arc = float(seg_len[seg].sum())
+        k = int(min(np.ceil(tot / max_turn_deg), max(1, np.floor(arc / max(float(np.median(delta[seg])), 1e-300))),
+                    len(seg)))
+        if k <= 1:
+            res.append((seg, corner))
+            continue
+        cum = np.r_[0.0, np.cumsum(tv)]                    # turning reached at the start of segment i
+        cuts = [0] + [int(np.searchsorted(cum, tot * j / k)) for j in range(1, k)] + [len(seg)]
+        cuts = np.unique(np.clip(cuts, 0, len(seg)))
+        for c0, c1 in zip(cuts[:-1], cuts[1:]):
+            if c1 > c0:
+                res.append((seg[c0:c1], False))
+    return res
+
+
+def _partition(P, delta, n_stations, offset, sharp_deg, corner_len, max_turn_deg=20.0):
     """Station segment lists. Each sharp vertex (|turn| > sharp_deg) gets its own
     station spanning >= corner_len * delta (and >= 1 segment) on each side; the
-    other stations split the remaining arcs by arc length, shifted by `offset`."""
+    other stations split the remaining arcs by arc length, shifted by `offset`; stations whose wall
+    turns by more than max_turn_deg are then split by turning (_split_turning)."""
     n = len(P)
     seg_len = np.linalg.norm(np.roll(P, -1, axis=0) - P, axis=1)
     sharp = np.flatnonzero(np.abs(_turns(P)) > sharp_deg)
@@ -112,7 +146,7 @@ def _partition(P, delta, n_stations, offset, sharp_deg, corner_len):
             seg = np.arange(v0, v1 if v1 > v0 else v1 + n) % n
             if len(seg):
                 out.append((seg, False))
-        return out
+        return _split_turning(out, P, delta, max_turn_deg)
     corners = []                                   # (first seg, last seg) of each corner station
     for v in sharp:
         lo, acc = v, 0.0
@@ -145,6 +179,7 @@ def _partition(P, delta, n_stations, offset, sharp_deg, corner_len):
         for c0, c1 in zip(cuts[:-1], cuts[1:]):
             if c1 > c0:
                 out.append((a[c0:c1], False))
+    out = _split_turning(out, P, delta, max_turn_deg)
     order = np.argsort([seg[0] for seg, _ in out])
     return [out[i] for i in order]
 
@@ -154,7 +189,7 @@ def _unit(v):
 
 
 def build(P, delta, n_stations=30, offset=0.0, sag_frac=0.1, fill_deg=0.5,
-          sharp_deg=30.0, corner_len=2.0):
+          sharp_deg=30.0, corner_len=2.0, max_turn_deg=20.0):
     """Stations as unions of convex parts. A part is a list of half-planes
     (point, inward normal) plus an optional circle (centre, radius):
 
@@ -168,7 +203,8 @@ def build(P, delta, n_stations=30, offset=0.0, sag_frac=0.1, fill_deg=0.5,
     Each sharp vertex (|turn| > sharp_deg) is its own station (corner station)."""
     n = len(P)
     parts_by_station, slabs_seq = [], []           # slabs_seq: (station, slab dict) in wall order
-    for j, (seg, is_corner) in enumerate(_partition(P, delta, n_stations, offset, sharp_deg, corner_len)):
+    for j, (seg, is_corner) in enumerate(_partition(P, delta, n_stations, offset, sharp_deg, corner_len,
+                                                    max_turn_deg)):
         parts_by_station.append({"index": j, "segs": seg, "corner": is_corner, "parts": []})
         for g in _merge(P, seg, delta, sag_frac):
             A, B = P[g[0]], P[(g[-1] + 1) % n]

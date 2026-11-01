@@ -103,6 +103,9 @@ Other stale pointers:
 
 - **Layout:** 30 stations by arc length on the wall polyline (12° = 10 segments each on the cylinder). Vertices
   turning more than 30° become corner stations.
+- **Turning cap (since 2026-10-31, L23):** any other station whose wall turns more than 20° is split into
+  equal-turning pieces, each at least δ long. Rounded noses therefore get several stations, and the station
+  count varies by shape (v03: 42).
 - **Regions:** each station is a union of convex slab and wedge parts (`sparta/stations.build`) and is checked by
   Monte Carlo (`validate`).
 - **Thickness ("thin" set `stage3_00_thin`):** δ = max(min(c λ_wall, cap·L), floor).
@@ -244,7 +247,22 @@ Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run dir
   5. ~~Regenerate the manifest (L2) and select the validation cases.~~ Done 2026-10-30:
      the 200-case manifest was regenerated (stale copy kept as `manifest_2026-10-16_stale.csv`), and
      `air_validation_v1` was drawn (M19 table).
-  6. Ledger and gates (L12). Since 2026-10-31 this also covers rotation:
+  6. ~~Ledger and gates (L12).~~ Built 2026-10-31 as the per-case driver `scripts/run_case.py`:
+     - **Usage:** `--manifest M --root ROOT --cases c1 c2 … [--after JOBID] [--dry-run]`.
+     - **Chain per case** (scripts under `ROOT/jobs/<case>/`, all with `afterany` dependencies):
+       1. prep (1 task): AERO-F build with 240 partitions;
+       2. aerof (10 nodes × 24 = 240 ranks): steps 1 + 2;
+       3. dsmc (240 ranks): `scripts/dsmc_chain.sh`, SPARTA stages 1 → 2 → (2b) → 3, resumable;
+       4. post (1 task): full-precision merge, ppwall, xp2exo;
+       5. targets (1 task): `case_targets --ch total`, `plot_stations`, `rot_check`, `case_gates`.
+     - **Ranks:** every heavy job runs on 240 ranks (user decision 2026-10-31: the same rank count for
+       consistency). The 240-rank jobs run strictly one at a time, within and across cases.
+     - **Gates and ledger:** `scripts/case_gates.py` (tentative limits in `GATES`) writes `gates.json` and the
+       ledger `ROOT/ledger.json`. On v08 everything passes: drag drift 0.01%; Cp 1.0, Cf 2.1, q_rot 1.7 and
+       total Ch 3.6% of peak.
+     - **Z_rot:** kept at 5, SPARTA's default constant relaxation (user decision 2026-10-31).
+     - **First real case:** v03_biconvex_12 (job chain 50575165–50575259).
+     Since 2026-10-31 the gates also cover rotation:
      - every air stage 3 samples the `erot` moments (automatic in `stage3.py`);
      - targets carry θ_r;
      - gate: the station q_rot must match SPARTA's surface erot (etot − ke), within about 3% of the peak
@@ -422,5 +440,15 @@ Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run dir
   - **Fix:** the builder's `postpro.sh` now merges with `-width 18 -precision 10`, and v08 has been
     re-merged.
   - **Still to redo:** the argon cases' wall gradients (T ≈ 500 K, steps of 0.01 K) should be re-merged too.
+- **L23 Stations on small-radius noses (2026-10-31, v03_biconvex_12).**
+  - **Problem:** equal-arc stations left each rounded tip in one station whose wall turns 149°. The
+    largest turn at any single vertex is 2°, so the 30° corner rule never fires. The histogram, in one
+    frame, mixed two faces, and it was the only station off: Cp 9.6%, Cf 43%, Ch 18% for the raw histogram;
+    Hermite B total Ch 34%. Everywhere else the agreement was 0.5%.
+  - **Fix (user decision):** `stations.build(..., max_turn_deg=20)` splits any non-corner station turning
+    more than 20° into equal-turning pieces, each at least δ long.
+  - **Effect:** v03 has 42 stations (max 24° each); v08 has 31.
+  - **Memory:** about 4.3 GB per rank at 42 stations with 2 species, within the node limit.
+  - **Status:** v03's stage 3 is being rerun; the old set is kept as `stage3_00_thin_nocap`.
 - **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
   `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.
