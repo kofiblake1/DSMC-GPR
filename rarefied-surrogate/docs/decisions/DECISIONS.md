@@ -403,6 +403,16 @@ Further decisions:
     incoming half with the diffuse closure. The rotational part is q_rot = E_rot,in − Γ_in k T_w, from new
     per-station rotational moments.
   - **Learned rotational scalar:** T_rot,in (flux-weighted), relative to T_cfd.
+  - **Refined 2026-10-31 (`docs/handoffs/rotational_target_handoff.md`):**
+    - **The learned target is θ_r = (T_rot,in − T_cfd)/T_cfd.** T_rot,in = ⟨e_rot⟩_in/k, flux-weighted over
+      incoming particles, number-weighted (not mass-weighted), summed over species.
+    - **q_rot and Ch are never learned directly.** At deployment q_rot = Γ_in k (T_cfd(1+θ_r) − T_w), with
+      the model's own Γ_in (Hermite B), via `reconstruct.flux.q_rot_from_theta`; q_w = q_trans + q_rot.
+    - **Not to be used:** station or cell rotational temperatures, which mix in wall-emitted molecules.
+    - **v08 test** (`docs/handoffs/rotational_target_results.md`): deployed q_rot vs surface erot 1.7% of
+      peak |Ch_total|; total q_w vs etot 3.6%; T_rot,in station vs wall-impact 1.2%; θ_r −0.17 to −0.13
+      windward.
+    - **Scope:** rotation only (vibration, CLL walls and base-solver changes are out of scope).
   - **Recorded data:** `fix ave/histo_stations ... erot NE EMAX` writes flux-weighted moments and a 1D erot
     histogram per half; output format version 2.
   - **v08 check:** q_rot matches SPARTA surface erot to 4.8% of peak (windward-integrated 1.031). Total Ch

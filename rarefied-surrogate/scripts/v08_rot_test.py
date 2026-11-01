@@ -1,0 +1,164 @@
+#!/usr/bin/env python3
+"""Rotational wall energy flux via T_rot,in on one case (docs/handoffs/rotational_target_handoff.md).
+
+    python3 scripts/v08_rot_test.py [--sparta S] [--aerof R] [--set stage3_00_thin_rot] [--key v1_K4]
+
+Needs the stage-3 set sampled with the fix's erot moments and <R>/targets.json built on it
+(scripts/case_targets.py --set <set>). Per station:
+  task 1  T_rot,in(surf)  = T_w + erot / (k nflux_incident)        SPARTA compute surf over the window
+          (erot = etot - ke, exact with vibration off; sums over the station's hit wall elements)
+  task 2  T_rot,in(stat)  = (S w|v_n| e_rot / S w|v_n|)_in / k       station moments, species summed
+          theta_r         = (T_rot,in(stat) - T_cfd) / T_cfd
+  q_rot (DSMC Gamma_in)   = Gamma_in(stat) k (T_rot,in(stat) - T_w)
+  q_rot (deployed)        = reconstruct.flux.q_rot_from_theta(theta_r, T_cfd, Gamma_in(Hermite B), T_w)
+  q_w (deployed)          = q_trans(Hermite B: e_in - 2 k T_w Gamma_in) + q_rot (deployed)
+compared with SPARTA surface erot and etot. Errors: |Ch difference| as % of peak |Ch_total| (DSMC etot).
+Writes <R>/rot_test.json and <R>/rot_test.png.
+"""
+
+import argparse
+import json
+import os
+import sys
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "src"))
+sys.path.insert(0, HERE)
+import histo_surface_check as HSC  # noqa: E402
+from rarefied.reconstruct import flux as F  # noqa: E402
+from rarefied.sparta import stage2, stations as S_  # noqa: E402
+
+K_B = 1.380649e-23
+SCR = os.environ.get("SCRATCH", "")
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--sparta", default=os.path.join(SCR, "air_validation_v1/sparta/v08_fourier_blob_4"))
+    ap.add_argument("--aerof", default=os.path.join(SCR, "air_validation_v1/aerof/v08_fourier_blob_4"))
+    ap.add_argument("--set", default="stage3_00_thin_rot")
+    ap.add_argument("--key", default="v1_K4")
+    a = ap.parse_args()
+    D, R = a.sparta, a.aerof
+    row = json.load(open(os.path.join(D, "case.json")))["row"]
+    meta = json.load(open(os.path.join(D, "out", a.set, "stations.json")))
+    tj = json.load(open(os.path.join(R, "targets.json")))
+    if tj.get("station_set") != a.set:
+        raise SystemExit("targets.json is for set %s, not %s" % (tj.get("station_set"), a.set))
+    tg = {t["station"]: t for t in tj["stations"]}
+    cfd = {c["station"]: c for c in json.load(open(os.path.join(R, "cfd_stations.json")))["stations"]}
+    cg = json.load(open(os.path.join(D, "case_gas.json")))
+    P = stage2.read_surf(os.path.join(D, cg["surf"]))
+    seglen = np.linalg.norm(np.roll(P, -1, axis=0) - P, axis=1)
+    S, nd = HSC.surf_window(os.path.join(D, "out", a.set), *meta["sample_steps"])
+    col = {k: i for i, k in enumerate(HSC.SURF)}
+    Tw = float(row["T_wall_K"])
+    e_inf = 0.5 * row["rho_inf"] * row["U_inf"] ** 3
+
+    rows = []
+    for sm in meta["stations"]:
+        k = sm["station"]
+        t, c = tg[k], cfd[k]
+        seg = S_.station_segments(sm, len(P))
+        hit = seg[S[seg, col["n"]] > 0]
+        L = seglen[hit]
+        nfi = float((S[hit, col["nflux_incident"]] * L).sum() / L.sum())
+        ke = float((S[hit, col["ke"]] * L).sum() / L.sum())
+        et = float((S[hit, col["etot"]] * L).sum() / L.sum())
+        erot = et - ke
+        T_surf = Tw + erot / (K_B * nfi)
+        r = t["rot"]
+        T_cfd = t["ref"]["T_cfd"]
+        T_stat = r["T_rot_in"]
+        theta = (T_stat - T_cfd) / T_cfd
+        q_rot_dsmc = r["Gamma_in"] * K_B * (T_stat - Tw)
+        mo = t["B"][a.key]["moments"]                   # Hermite (B) with the CFD density (contract)
+        G_B = mo["Gin"]
+        q_rot_dep = F.q_rot_from_theta(theta, T_cfd, G_B, Tw)
+        q_trans = mo["e_in"] - 2 * K_B * Tw * G_B
+        rows.append({"station": k, "phi": S_.station_angle_deg(P, seg), "windward": S_.windward(sm),
+                     "T_cfd": T_cfd, "T_rot_in_surf": T_surf, "T_rot_in_stat": T_stat, "theta_r": theta,
+                     "Gamma_in_surf": nfi, "Gamma_in_stat": r["Gamma_in"], "Gamma_in_B": G_B,
+                     "Ch_rot_dsmc": erot / e_inf, "Ch_trans_dsmc": ke / e_inf, "Ch_total_dsmc": et / e_inf,
+                     "Ch_rot_stat": q_rot_dsmc / e_inf, "Ch_rot_dep": q_rot_dep / e_inf,
+                     "Ch_trans_B": q_trans / e_inf, "Ch_total_dep": F.q_wall_total(q_trans, q_rot_dep) / e_inf})
+    rows.sort(key=lambda x: x["phi"])
+    g = lambda key: np.array([x[key] for x in rows])
+    phi, wind = g("phi"), g("windward").astype(bool)
+    pk = np.abs(g("Ch_total_dsmc")).max()
+    err = lambda a_, b_: 100 * np.abs(g(a_) - g(b_)) / pk
+
+    print("%s, set %s: %d stations (%d windward), %d surf dumps; T_w %.0f K; errors = |dCh| as %% of peak "
+          "|Ch_total| %.4f" % (os.path.basename(D), a.set, len(rows), wind.sum(), nd, Tw, pk))
+    print(" st   Phi | T_rot,in surf  stat   d%%  | theta_r  T_rot-T_cfd | Ch_rot DSMC  stat  dep  (err stat/dep) |"
+          " Ch_tot DSMC  dep  err | G_B/G_stat")
+    for x in rows:
+        print("%3d %5.0f | %7.0f %7.0f %5.1f | %6.3f  %7.0f   | %7.4f %7.4f %7.4f (%4.1f / %4.1f) | %7.4f %7.4f %4.1f |"
+              " %.3f" % (x["station"], x["phi"], x["T_rot_in_surf"], x["T_rot_in_stat"],
+                          100 * (x["T_rot_in_stat"] / x["T_rot_in_surf"] - 1), x["theta_r"],
+                          x["T_rot_in_stat"] - x["T_cfd"], x["Ch_rot_dsmc"], x["Ch_rot_stat"], x["Ch_rot_dep"],
+                          100 * abs(x["Ch_rot_stat"] - x["Ch_rot_dsmc"]) / pk,
+                          100 * abs(x["Ch_rot_dep"] - x["Ch_rot_dsmc"]) / pk,
+                          x["Ch_total_dsmc"], x["Ch_total_dep"], 100 * abs(x["Ch_total_dep"] - x["Ch_total_dsmc"]) / pk,
+                          x["Gamma_in_B"] / x["Gamma_in_stat"]))
+    W = lambda key: g(key)[wind].sum()
+    summ = {
+        "peak_abs_Ch_total": pk,
+        "max_err_pct": {"q_rot_stat_vs_erot": err("Ch_rot_stat", "Ch_rot_dsmc").max(),
+                        "q_rot_dep_vs_erot": err("Ch_rot_dep", "Ch_rot_dsmc").max(),
+                        "q_w_dep_vs_etot": err("Ch_total_dep", "Ch_total_dsmc").max(),
+                        "q_trans_B_vs_ke": err("Ch_trans_B", "Ch_trans_dsmc").max()},
+        "T_rot_in_stat_vs_surf_pct": {"max_abs": float(np.max(np.abs(g("T_rot_in_stat") / g("T_rot_in_surf") - 1)) * 100),
+                                      "windward_max_abs": float(np.max(np.abs(g("T_rot_in_stat")[wind] /
+                                                                              g("T_rot_in_surf")[wind] - 1)) * 100)},
+        "windward_integrated": {"Ch_rot_dsmc": W("Ch_rot_dsmc"), "Ch_rot_stat": W("Ch_rot_stat"),
+                                "Ch_rot_dep": W("Ch_rot_dep"), "Ch_total_dsmc": W("Ch_total_dsmc"),
+                                "Ch_total_dep": W("Ch_total_dep"), "rot_over_trans_dsmc": W("Ch_rot_dsmc") / W("Ch_trans_dsmc")},
+        "theta_r_range": [float(g("theta_r").min()), float(g("theta_r").max())],
+        "theta_r_range_windward": [float(g("theta_r")[wind].min()), float(g("theta_r")[wind].max())],
+        "T_rot_minus_T_cfd_range_K": [float((g("T_rot_in_stat") - g("T_cfd")).min()),
+                                      float((g("T_rot_in_stat") - g("T_cfd")).max())],
+        "Gamma_B_over_stat_range": [float((g("Gamma_in_B") / g("Gamma_in_stat")).min()),
+                                    float((g("Gamma_in_B") / g("Gamma_in_stat")).max())],
+    }
+    print(json.dumps(summ, indent=1))
+    json.dump({"rows": rows, "summary": summ, "set": a.set, "key": a.key}, open(os.path.join(R, "rot_test.json"), "w"),
+              indent=1, default=float)
+
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    INK, INK2, GRID, BG = "#0b0b0b", "#52514e", "#e4e3df", "#fcfcfb"
+    fig, ax = plt.subplots(1, 3, figsize=(17, 5.2), facecolor=BG, constrained_layout=True)
+    for a_ in ax:
+        a_.set_facecolor(BG); a_.grid(True, color=GRID, lw=0.6); a_.set_xticks([-180, -90, 0, 90, 180])
+        a_.set_xlabel("$\\Phi$ about centroid, 0 = upstream [deg]")
+    a_ = ax[0]
+    a_.plot(phi, g("Ch_rot_dsmc"), "-", color=INK, lw=2.2, label="DSMC surface erot")
+    a_.plot(phi, g("Ch_rot_stat"), "o", color="#eb6834", ms=5, label="station moments, DSMC $\\Gamma_{in}$")
+    a_.plot(phi, g("Ch_rot_dep"), "^", mfc="none", color="#1a9e77", ms=7,
+            label="deployed: $\\theta_r$ + $T_{cfd}$ + Hermite-B $\\Gamma_{in}$")
+    a_.set_title("$C_{h,rot}$", loc="left"); a_.legend(frameon=False, fontsize=8)
+    a_ = ax[1]
+    a_.plot(phi, g("Ch_total_dsmc"), "-", color=INK, lw=2.2, label="DSMC surface etot")
+    a_.plot(phi, g("Ch_trans_dsmc"), "-", color=INK2, lw=1, label="DSMC surface ke (translational)")
+    a_.plot(phi, g("Ch_total_dep"), "^", mfc="none", color="#1a9e77", ms=7, label="deployed: Hermite B %s + q_rot" % a.key)
+    a_.plot(phi, g("Ch_trans_B"), "s", mfc="none", color="#2a78d6", ms=5, label="Hermite B translational only")
+    a_.set_title("$C_{h,total}$", loc="left"); a_.legend(frameon=False, fontsize=8)
+    a_ = ax[2]
+    a_.plot(phi, g("T_rot_in_surf"), "-", color=INK, lw=2, label="$T_{rot,in}$ from surface (task 1)")
+    a_.plot(phi, g("T_rot_in_stat"), "o", color="#eb6834", ms=5, label="$T_{rot,in}$ station moments (task 2)")
+    a_.plot(phi, g("T_cfd"), "--", color="#7a5bbf", lw=1.4, label="$T_{cfd}$ (slip-jump)")
+    a_.axhline(Tw, color=INK2, lw=0.8, ls=":", label="$T_w$")
+    a_.set_title("incoming rotational temperature [K]", loc="left"); a_.legend(frameon=False, fontsize=8)
+    fig.suptitle("%s: rotational wall energy flux via $T_{rot,in}$ (set %s; Ch = q / (rho U^3 / 2))"
+                 % (os.path.basename(D), a.set), color=INK)
+    out = os.path.join(R, "rot_test.png")
+    fig.savefig(out, dpi=130, facecolor=BG)
+    print("wrote", out)
+
+
+if __name__ == "__main__":
+    main()

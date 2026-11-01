@@ -244,7 +244,14 @@ Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run dir
   5. ~~Regenerate the manifest (L2) and select the validation cases.~~ Done 2026-10-30:
      the 200-case manifest was regenerated (stale copy kept as `manifest_2026-10-16_stale.csv`), and
      `air_validation_v1` was drawn (M19 table).
-  6. Ledger and gates (L12).
+  6. Ledger and gates (L12). Since 2026-10-31 this also covers rotation:
+     - every air stage 3 samples the `erot` moments (automatic in `stage3.py`);
+     - targets carry θ_r;
+     - gate: the station q_rot must match SPARTA's surface erot (etot − ke), within about 3% of the peak
+       |Ch_total|;
+     - Ch is judged as the total against etot (M18 revision).
+     - Older air sets without `erot` sampling (e.g. v08 `stage3_00_thin_dt`) have θ_r = NaN and need a
+       stage-3 rerun.
   7. Run, then review.
 
 **Update 2026-10-30: first air DSMC test (v08_fourier_blob_4: Mach 5, T_w 2500 K, Kn 0.063, job 50313007)**
