@@ -468,5 +468,14 @@ Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run dir
   - the remaining 24° of turning per tip station;
   - a δ-limited split.
   To be checked against the raw histogram Cp.
+  - **Update 2026-11-02 (v05_diamond_3):** the cause is vertices with radius ≪ δ.
+    - The turning split produced 0.05 mm × 0.4 mm slivers, and the raw histogram Cp there is off by 9–17%.
+      The rest of the wall is within 1–3%.
+    - Options: (a) sample at wall impact (a surf-collision hook, SPARTA source); (b) a minimum piece arc of
+      δ, with corner flagging and exclusion; (c) run now, decide later.
+    - **User chose (c):** the validation set runs with the current stations, and stage 3 of the affected
+      cases is rerun once a method is chosen.
+  - **Campaign job 50811405** ran only v05: the `while read` worker lost the case list to mpirun's stdin.
+    It is fixed (`03f70cc`) and resubmitted as job 50834959.
 - **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
   `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.
