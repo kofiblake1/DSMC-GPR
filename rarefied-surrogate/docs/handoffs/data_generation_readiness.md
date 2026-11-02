@@ -262,6 +262,17 @@ Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run dir
        total Ch 3.6% of peak.
      - **Z_rot:** kept at 5, SPARTA's default constant relaxation (user decision 2026-10-31).
      - **First real case:** v03_biconvex_12 (job chain 50575165–50575259).
+     - **Superseded 2026-11-02 for campaign runs (user preference):** all cases go in ONE allocation.
+       - **Launcher:** `scripts/run_campaign.py --manifest M --root ROOT [--cases …] [--time 3-00:00:00]`
+         writes one 10-node, 240-rank job.
+       - **Worker:** `scripts/campaign_worker.sh` runs the cases back to back. Per case,
+         `scripts/case_pipeline.sh` does the AERO-F build, AERO-F, then SPARTA, all on 240 ranks, with
+         postpro in the background.
+       - **Finish step:** `scripts/case_finish.sh` (targets and gates) runs in the background while the next
+         case starts.
+       - **Resuming:** every stage skips when its output exists, so resubmitting resumes after a time-out.
+       - **Single cases:** `run_case.py` remains for one-off reruns.
+     - **v03 after the L23 turning cap:** Cf 2.6%, q_rot 0.7%, total Ch 2.1% (pass). Cp 7.8% fails, see L24.
      Since 2026-10-31 the gates also cover rotation:
      - every air stage 3 samples the `erot` moments (automatic in `stage3.py`);
      - targets carry θ_r;
@@ -450,5 +461,12 @@ Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run dir
   - **Effect:** v03 has 42 stations (max 24° each); v08 has 31.
   - **Memory:** about 4.3 GB per rank at 42 stations with 2 species, within the node limit.
   - **Status:** v03's stage 3 is being rerun; the old set is kept as `stage3_00_thin_nocap`.
+- **L24 Cp under-predicted at a sharp leading edge (v03, open).** After the L23 split, the four smallest tip
+  stations (Φ 7–9°, peak Cp ≈ 2.4) have Hermite B (v1_K4) Cp 6–8% of peak low. The rest of the wall is
+  within 1%. Candidates:
+  - Hermite truncation where the stagnation-point distribution is strongly non-Maxwellian;
+  - the remaining 24° of turning per tip station;
+  - a δ-limited split.
+  To be checked against the raw histogram Cp.
 - **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
   `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.
