@@ -524,6 +524,17 @@ Further decisions:
 - **Open:** the rules are validated only on the Mach 10 cylinder. The validation set (M19) checks them on sharp
   shapes, at Mach 5 and across T_w.
 
+### M22 — Curvature-limited stations, fixed sampling count, AERO-F Eps 1e-8 (2026-11-03) `[eng]`
+- **Stations:** delta = min(lambda rule, 0.2/kappa) (readiness L24/L27). The station Cp error is controlled by
+  delta*kappa; the limit cut it from 13-17% to 3.6-5.6% on rounded noses. Sharp vertices (turn > 30 deg) are
+  not limited; they keep their corner stations.
+- **Sampling:** a fixed 300k stage-3 steps for every case. Time comes first; a target sample count per
+  station is deferred. At 300k the curvature-limited stations are noise-dominated (Cf / Ch up to ~10%), and
+  that noise halves at 1M.
+- **Gates:** Cp over all non-corner windward stations; Cf / q_rot / q_total over the lambda-rule stations,
+  with the curvature-limited ones reported only.
+- **AERO-F:** step 2 stops at Eps 1e-8 (was 1e-7); this removes the drag drift (L26).
+
 ### Open items in section C: status
 - **Argon transport:** resolved. A two-constant Sutherland fit (2.235e-6, 275 K) to SPARTA's VHS
   (ω = 0.734, μ_ref = 5.07e-5 Pa s at 1000 K) with Pr = 0.67.

@@ -97,12 +97,17 @@ def expected_counts(P, stations, dump, ppc, n_inf, n_mc=4000, seed=0):
     for s in stations:
         pts = np.vstack([_st.polygon(p) for p in s["parts"] if len(_st.polygon(p))])
         a, b = pts.min(0), pts.max(0)
-        X = a + rng.random((n_mc, 2)) * (b - a)
-        inside = _st._inside_station(s, X) & ~body.contains_points(X)   # where to look up densities
         area = _st.gas_area(s, P)                  # exact (the bbox fraction was ~10 % noisy)
-        _, idx = tree.query(X[inside])
-        rows.append({"station": s["index"], "area_m2": float(area),
-                     "particles": float(area * dens[idx].mean()) if inside.any() else 0.0})
+        # thin stations (curvature-limited, ~10 um) fill a tiny part of their bbox: draw more points, and
+        # fall back to the station polygon's own vertices (it reported 0 particles before, L27)
+        for k in range(4):       # retries on their own stream, so the other stations' draws are unchanged
+            X = a + (rng if k == 0 else np.random.default_rng((seed, s["index"], k))).random((n_mc * 8 ** k, 2)) * (b - a)
+            inside = _st._inside_station(s, X) & ~body.contains_points(X)   # where to look up densities
+            if inside.sum() >= 20:
+                break
+        Q = X[inside] if inside.any() else pts
+        _, idx = tree.query(Q)
+        rows.append({"station": s["index"], "area_m2": float(area), "particles": float(area * dens[idx].mean())})
     return rows
 
 
@@ -205,7 +210,7 @@ def write_stage3(case_dir, row, stations, frames, rep, offset, n_decor, n_sample
     path = os.path.join(case_dir, "in.stage3_%02d%s" % (rep, tag))
     with open(path, "w") as f:
         f.write(STAGE3.format(**vals))
-    st_meta = [{"station": s["index"], "corner": bool(s["corner"]),
+    st_meta = [{"station": s["index"], "corner": bool(s["corner"]), "kappa_limited": bool(s.get("kappa_limited", False)),
                 "wall_segments": [int(s["segs"][0]), int(s["segs"][-1])], "segs": [int(i) for i in s["segs"]],
                 "normal": [float(n[0]), float(n[1])], "tangent": [float(t[0]), float(t[1])]}
                for s, (n, t) in zip(stations, frames)]

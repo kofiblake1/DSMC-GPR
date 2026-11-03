@@ -7,10 +7,11 @@ Gates (GATES below; `gate` = blocks the case, `report` = recorded only):
   DSMC   drag drift over the stage-3 sampling window (second vs first half); histogram edge weight;
          station validation (max wall distance / delta, near-wall coverage, overlap); [report] pitot ratio,
          Kn_cell >= 2 fraction near the wall, sampled particles in the emptiest station
-  AERO-F step-2 residual at the Eps 1e-7 stop (M14/M17), drag steady over the last 100 iterations, postpro
+  AERO-F step-2 residual at the Eps 1e-8 stop (L26) (M14/M17), drag steady over the last 100 iterations, postpro
          fields + .exo present
   targets (scripts/rot_check.compute, Hermite B with the CFD density vs the SPARTA surface, windward
-         non-corner max, % of each peak): Cp, Cf; rotational q_rot (deployed, from theta_r) vs surface erot
+         non-corner max, % of each peak): Cp; Cf, q_rot and q_total over the lambda-rule stations only
+         (curvature-limited stations reported apart, L27); rotational q_rot (deployed, from theta_r) vs surface erot
          and total q_w vs etot as % of peak |Ch_total|
 Writes <aerof_case>/gates.json and updates the ledger entry {case: {"gates": ..., "status": pass|fail, ...}}.
 Exit 0 if every `gate` passes, 1 otherwise.
@@ -40,13 +41,16 @@ GATES = {   # name: (kind, limit, comparison)  -- tentative limits, from the arg
     "dsmc_pitot_ratio": ("report", None, None),
     "dsmc_kn_cell_ge2_frac": ("report", None, None),
     "dsmc_min_sampled_particles": ("report", None, None),
-    "aerof_step2_residual": ("gate", 1.05e-7, "<="),
+    "aerof_step2_residual": ("gate", 1.05e-8, "<="),             # Eps 1e-8 (L26, 2026-11-03)
     "aerof_drag_variation_100": ("gate", 1e-4, "<="),
     "aerof_postpro_complete": ("gate", 1, ">="),
     "targets_Cp_pct": ("gate", 3.0, "<="),
     "targets_Cf_pct": ("gate", 5.0, "<="),
     "targets_q_rot_pct": ("gate", 3.0, "<="),
     "targets_q_total_pct": ("gate", 5.0, "<="),
+    "targets_kappa_limited_n": ("report", None, None),
+    "targets_kappa_limited_Cf_pct": ("report", None, None),
+    "targets_kappa_limited_q_total_pct": ("report", None, None),
 }
 
 
@@ -98,8 +102,9 @@ def aerof_checks(R):
     out = {}
     case = json.load(open(os.path.join(R, "case.json")))
     S = os.path.join(R, "simulations", case["name"])
-    its = [l for l in open(os.path.join(S, "log_step2.out")) if l.startswith("It ")] \
-        if os.path.exists(os.path.join(S, "log_step2.out")) else []
+    # the latest step-2 log (log_step2_to1e8.out: a 1e-7 -> 1e-8 continuation of an older case)
+    logs = sorted(glob.glob(os.path.join(S, "log_step2*.out")), key=os.path.getmtime)
+    its = [l for l in open(logs[-1]) if l.startswith("It ")] if logs else []
     out["aerof_step2_residual"] = float(re.search(r"Res = ([0-9.eE+-]+)", its[-1]).group(1)) if its else float("nan")
     v = {}
     for l in open(os.path.join(S, "results", "LiftandDrag.out")):
@@ -119,10 +124,14 @@ def aerof_checks(R):
 def target_checks(D, R, set_, key):
     import rot_check
     rows, summ, _, _ = rot_check.compute(D, R, set_, key)
-    b = summ["B_vs_surface_windward_pct"]
-    return {"targets_Cp_pct": b["Cp"], "targets_Cf_pct": b["Cf"],
-            "targets_q_rot_pct": summ["max_err_pct"]["q_rot_dep_vs_erot"],
-            "targets_q_total_pct": summ["max_err_pct"]["q_w_dep_vs_etot"],
+    # Cp over every non-corner windward station; Cf / q_rot / q_total over the lambda-rule stations, with
+    # the curvature-limited ones (fixed step count -> sampling noise, user 2026-11-03, L27) reported only
+    b, bl = summ["B_vs_surface_windward_pct"], summ["B_vs_surface_windward_pct_lambda_stations"]
+    ml, mk = summ["max_err_pct_lambda_stations"], summ["max_err_pct_kappa_limited"]
+    return {"targets_Cp_pct": b["Cp"], "targets_Cf_pct": bl["Cf"],
+            "targets_q_rot_pct": ml["q_rot_dep_vs_erot"], "targets_q_total_pct": ml["q_w_dep_vs_etot"],
+            "targets_kappa_limited_n": mk["n"], "targets_kappa_limited_Cf_pct": mk["Cf"],
+            "targets_kappa_limited_q_total_pct": mk["q_w_dep_vs_etot"],
             "theta_r_windward": summ["theta_r_range_windward"], "rot_over_trans": summ["windward_integrated"]["rot_over_trans_dsmc"]}
 
 

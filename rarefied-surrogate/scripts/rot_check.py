@@ -36,6 +36,22 @@ K_B = 1.380649e-23
 SCR = os.environ.get("SCRATCH", "")
 
 
+def kappa_limited(meta, P):
+    """{station: thinned by the stage-3 curvature limit}. Sets written since L27 store the flag; older
+    curvature-limited sets (stage3_00_thin_k*) are rebuilt from the stored lambda, delta and rule."""
+    st = meta["stations"]
+    if all("kappa_limited" in sm for sm in st):
+        return {sm["station"]: bool(sm["kappa_limited"]) for sm in st}
+    if not meta.get("kappa_c"):
+        return {sm["station"]: False for sm in st}
+    d = np.asarray(meta["delta_m"])
+    dl = np.asarray(meta.get("delta_lambda_m") or np.maximum(np.minimum(
+        meta["c_lambda"] * np.asarray(meta["lambda_wall_m"]), meta["cap_L"] * np.ptp(P, axis=0).max()),
+        meta.get("delta_floor_m", 0.0)))
+    return {sm["station"]: bool(np.any(d[S_.station_segments(sm, len(P))] <
+                                       dl[S_.station_segments(sm, len(P))] * (1 - 1e-9))) for sm in st}
+
+
 def compute(D, R, set_="stage3_00_thin", key="v1_K4", tag=""):
     """Per-station rotational check rows and the summary (see the module docstring)."""
     row = json.load(open(os.path.join(D, "case.json")))["row"]
@@ -53,6 +69,7 @@ def compute(D, R, set_="stage3_00_thin", key="v1_K4", tag=""):
     Tw = float(row["T_wall_K"])
     e_inf = 0.5 * row["rho_inf"] * row["U_inf"] ** 3
 
+    klim = kappa_limited(meta, P)
     rows = []
     for sm in meta["stations"]:
         k = sm["station"]
@@ -85,13 +102,18 @@ def compute(D, R, set_="stage3_00_thin", key="v1_K4", tag=""):
                      "Ch_trans_B": q_trans / e_inf, "Ch_total_dep": F.q_wall_total(q_trans, q_rot_dep) / e_inf,
                      "Cp_dsmc": (-float(trac @ nh) - p_inf) / q_inf, "Cp_B": (mo["pn"] - p_inf) / q_inf,
                      "Cf_dsmc": -float(trac @ th) / q_inf, "Cf_B": mo["pt"] / q_inf,
-                     "corner": bool(sm.get("corner", False))})
+                     "corner": bool(sm.get("corner", False)), "kappa_limited": klim[k]})
     rows.sort(key=lambda x: x["phi"])
     g = lambda key: np.array([x[key] for x in rows])
     phi, wind = g("phi"), g("windward").astype(bool)
     pk = np.abs(g("Ch_total_dsmc")).max()
     err = lambda a_, b_: 100 * np.abs(g(a_) - g(b_)) / pk
     corner = g("corner").astype(bool)
+    klm = g("kappa_limited").astype(bool)
+    full = ~corner & ~klm                  # lambda-rule stations: the Cf / Ch gates (L27)
+    mx = lambda e, m: float(e[m].max()) if m.any() else float("nan")
+    wmax = lambda q, m: (float(100 * np.max(np.abs(g(q + "_B") - g(q + "_dsmc"))[wind & m])
+                               / np.max(np.abs(g(q + "_dsmc")))) if (wind & m).any() else float("nan"))
 
     W = lambda k_: g(k_)[wind].sum()
     summ = {
@@ -102,6 +124,14 @@ def compute(D, R, set_="stage3_00_thin", key="v1_K4", tag=""):
                         "q_rot_dep_vs_erot": err("Ch_rot_dep", "Ch_rot_dsmc")[~corner].max(),
                         "q_w_dep_vs_etot": err("Ch_total_dep", "Ch_total_dsmc")[~corner].max(),
                         "q_trans_B_vs_ke": err("Ch_trans_B", "Ch_trans_dsmc")[~corner].max()},
+        # the same over the lambda-rule stations only (excluding curvature-limited ones, which carry the
+        # fixed-step-count sampling noise, L27): these decide the Cf / q_rot / q_total gates
+        "max_err_pct_lambda_stations": {"q_rot_dep_vs_erot": mx(err("Ch_rot_dep", "Ch_rot_dsmc"), full),
+                                        "q_w_dep_vs_etot": mx(err("Ch_total_dep", "Ch_total_dsmc"), full)},
+        "max_err_pct_kappa_limited": {"q_rot_dep_vs_erot": mx(err("Ch_rot_dep", "Ch_rot_dsmc"), klm & ~corner),
+                                      "q_w_dep_vs_etot": mx(err("Ch_total_dep", "Ch_total_dsmc"), klm & ~corner),
+                                      "Cf": wmax("Cf", klm & ~corner), "n": int((klm & ~corner).sum())},
+        "B_vs_surface_windward_pct_lambda_stations": {q: wmax(q, full) for q in ("Cp", "Cf")},
         "max_err_pct_corner_stations": ({"q_rot_dep_vs_erot": err("Ch_rot_dep", "Ch_rot_dsmc")[corner].max(),
                                          "q_w_dep_vs_etot": err("Ch_total_dep", "Ch_total_dsmc")[corner].max(),
                                          "n": int(corner.sum())} if corner.any() else {"n": 0}),

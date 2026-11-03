@@ -24,7 +24,7 @@ runs that converged, Mach 10, Kn 0.01-10):
   * partitions = 24 x ceil(nodes / 100 000), 24 - 240 (whole cfarhat nodes; argon: 90k nodes on
       24 ranks, 0.57M on 240);
   * first BL cell dn = blmesh.first_cell_for(L, Re_L); BL thickness and growth from campaign.RULES.
-Decks: the recipe templates (FluidFileABL1/2.tmpl: step 2 CflMax 100, Eps 1e-7, MaxIts 4000;
+Decks: the recipe templates (FluidFileABL1/2.tmpl: step 2 CflMax 100, Eps 1e-8 (L26), MaxIts 4000;
 DECISIONS M14); z planes SlipFixed (M16).
 """
 

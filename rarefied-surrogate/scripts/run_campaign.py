@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """All cases in ONE allocation: 10 cfarhat nodes x 24 = 240 ranks, cases run back to back.
 
-    python3 scripts/run_campaign.py --manifest M.csv --root ROOT [--cases c1 c2 ...] [--time 3-00:00:00]
+    python3 scripts/run_campaign.py --manifest M.csv --root ROOT [--cases c1 c2 ...] [--time 7-00:00:00]
                                     [--name NAME] [--dry-run]
 
 On the login node (light): writes each case's SPARTA stub (surface, stage-1 deck, case.json) under
@@ -36,7 +36,7 @@ def main():
     ap.add_argument("--manifest", required=True)
     ap.add_argument("--root", required=True)
     ap.add_argument("--cases", nargs="+", default=None, help="subset / order (default: every manifest row)")
-    ap.add_argument("--time", default="3-00:00:00", help="time limit of the single job (resubmit to resume)")
+    ap.add_argument("--time", default="7-00:00:00", help="time limit of the single job (cfarhat maximum 7 days; resubmit to resume)")
     ap.add_argument("--name", default="campaign")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()

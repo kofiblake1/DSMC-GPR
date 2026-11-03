@@ -511,8 +511,7 @@ ran back to back on 240 ranks in 5 h 49 min; v04 took 48 min and v02 1 h 23 min.
   varied by 1.7–3.9e-4 over 100 iterations at 1e-7.
   - **Test:** continuing to 1e-8 (job 50926243) took 3–18 min per case at 240 ranks, and the drag variation
     fell to 1.4e-5 / 3.8e-6 / 4.1e-6. The drag values changed by ≤ 0.05%. v01 now passes every gate.
-  - **Recipe question (user decision):** stop at 1e-8, or keep 1e-7 plus the drag-steadiness check with a
-    continuation when it fails.
+  - **Recipe (user decision 2026-11-03, L27):** stop at 1e-8 everywhere.
 - **L24 prototype result (job 50927043, δ ≤ 0.2 R via `stage3_decks --kappa-c 0.2`, set `stage3_00_thin_k`).**
   - **Mechanism:** across the four cases checked, the station Cp error is controlled by δ·κ: ≤ 0.7% below
     0.1, up to 8% for 0.3–1, 5–33% above 1.
@@ -521,5 +520,28 @@ ran back to back on 240 ranks in 5 h 49 min; v04 took 48 min and v02 1 h 23 min.
   - **v05 and v06 got worse on Cf / total Ch** (9.8 / 9.2%, 3.8 / 9.4%). The worst stations are the thinnest
     (7–25 µm) and see only 2–8 particles per sample (0.7–2.5e5 raw). This is noise or a thin-station bias;
     to be separated with longer sampling (stage 3 took only 3–5 min).
+- **L27 Curvature limit adopted; fixed sampling count; gates split (2026-11-03, user decisions).**
+  - **1M-step test (job 50950713, v05/v06, set `stage3_00_thin_k1m`):** at 3.3x the samples the Cf / total-Ch
+    errors of the curvature-limited stations fell to v05 3.1 / 5.1% and v06 4.0 / 6.2% (Cp 3.6 / 3.6%).
+    - v05 is pure noise: RMS error x0.46 (Cf, Ch) against 1/sqrt(3.3) = 0.55, signs flip, mean ~0.
+    - v06 is mostly noise, plus a fixed error of about 1.6% RMS (Ch) / 0.9% (Cf), almost all at the
+      leading-edge station 32 (phi 9.6 deg, 4.6 particles per sample: Ch +9.4 -> +6.2%, Cf +3.7 -> +4.0%).
+      Suspected cause, not checked: curvature varying along the station.
+  - **Decisions:**
+    - Production stage 3 uses the curvature limit delta <= 0.2/kappa (`dsmc_chain.sh --kappa-c 0.2`).
+    - Sampling is a **fixed 300k steps** for every case (`stage3_decks --n-sample 300000`): time first. A
+      per-station target sample count is deferred.
+    - The refill / sampling budget is computed over the lambda-rule stations only, so thin curvature-limited
+      stations do not force an 8x refill; their stations carry `kappa_limited` in `stations.json`.
+    - **Gates:** Cp is gated over every non-corner windward station; Cf, q_rot and total q_w are gated over
+      the lambda-rule stations only, and reported for the curvature-limited ones
+      (`targets_kappa_limited_*`). The GP noise term is expected to absorb the unbiased sampling noise.
+    - **AERO-F (L26):** Eps 1e-8 everywhere (template `FluidFileABL2.tmpl`); the residual gate is 1.05e-8 and
+      reads the latest `log_step2*.out`.
+  - **Caveat:** curvature-limited stations can be a large share of a rounded body (24 of 46 on v05, 17 of 45
+    on v06), so on those shapes the Cf / Ch gates rest on the flat-face stations.
+  - **Fixed:** `stage3.expected_counts` reported 0 particles for thin stations (no Monte-Carlo point inside
+    the bounding box); it now retries with more points on its own stream, then falls back to the polygon.
+  - **Storage:** results stay on `$SCRATCH` until Oak is available (L16). Campaign job time limit: 7 days.
 - **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
   `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.

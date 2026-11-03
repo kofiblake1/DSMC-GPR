@@ -4,7 +4,7 @@
 // physics:  laminar ${gas}, Mach ${mach}, isothermal wall ${wall_temperature} K
 // template: src/rarefied/aerof/templates/FluidFileABL2.tmpl, from the hand-tuned run24 deck
 //           ($$SCRATCH/rs_argon_run24/simulations/argon_cylinder_kn0p002) with the 2026-10-28 recipe:
-//           CflMax 100 and Eps 1e-7 (relative to STEP 1's initial residual), MaxIts 4000
+//           CflMax 100 and Eps 1e-8 (relative to STEP 1's initial residual), MaxIts 4000
 //           (docs/handoffs/aerof_base_drain_convergence.md 10.6; run24 used CflMax 1000, Eps 1e-18, MaxIts 2000)
 // step 2:   restart from step 1; Linear reconstruction, frozen limiter
 //           (PreComputeLimiter) and PreCompute RotatedRiemann, Exact Jacobian, FailSafe AlwaysOn
@@ -151,7 +151,8 @@ under Space {
 }
 
 under Time {
-  Eps = 1e-7;      // recipe: stop at 1e-7 relative to step 1's initial residual (the restart keeps that reference)
+  Eps = 1e-8;      // recipe: stop at 1e-8 relative to step 1's initial residual (the restart keeps that reference;
+                   // 1e-7 left a drag drift up to 4e-4 over 100 its, readiness L26)
   MaxIts = 4000;   // recipe: safety cap (global iteration count, counting step 1)
   under CflLaw {
     Strategy = Hybrid;

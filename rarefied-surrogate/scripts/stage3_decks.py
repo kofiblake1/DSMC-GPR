@@ -32,6 +32,9 @@ def main():
                     "(1 = never refill; sample longer instead)")
     ap.add_argument("--max-sample", type=int, default=None,
                     help="cap on sampling steps (near-vacuum wake stations then get fewer raw samples)")
+    ap.add_argument("--n-sample", type=int, default=None,
+                    help="fixed sampling steps for every case (overrides the budget and --max-sample; campaign "
+                         "recipe 300000, user 2026-11-03, L27)")
     ap.add_argument("--floor-cells", type=float, default=0.0,
                     help="delta >= this many finest stage-2 cells (the stage-3 dt then shrinks so 3 c_bar(T_wall) dt <= min delta)")
     ap.add_argument("--repeats", type=int, default=2)
@@ -82,6 +85,7 @@ def main():
     # floor 3 c_bar_w dt2 thickened every station on hot walls / unrefined grids (v08: 14.5 mm vs ~5 mm)
     floor = a.floor_cells * sz["h_finest_m"]
     delta = np.maximum(np.minimum(a.c * lam, a.cap_L * L), floor)
+    delta_lam = delta.copy()                       # the lambda rule alone (before the curvature limit)
     if a.kappa_c > 0:
         kap = S.wall_curvature(P)
         delta = np.where(kap > 0, np.minimum(delta, a.kappa_c / np.maximum(kap, 1e-300)), delta)
@@ -92,9 +96,14 @@ def main():
     for rep in reps:
         off = rep / a.repeats
         st = S.build(P, delta, offset=off); fr = stage3.station_frames(P, st); v = S.validate(P, delta, st)
+        for s in st:   # thinned by the curvature limit (L24/L27): sampled at the fixed step count, gated on Cp only
+            s["kappa_limited"] = bool(np.any(delta[s["segs"]] < delta_lam[s["segs"]] * (1 - 1e-9)))
         cnt = stage3.expected_counts(P, st, d, a.ppc * (pf_dump if refilled else 1), float(r["n_inf"]))
-        # after a refill the counts are measured, and no further refill will run
-        b = stage3.budget(cnt, f_max=1 if refilled else a.f_max)
+        # after a refill the counts are measured, and no further refill will run. The refill / sampling budget
+        # follows the lambda-rule stations only: curvature-limited stations are thin by construction (2-8
+        # particles at the nose) and would otherwise force an 8x refill (fixed step count, user 2026-11-03, L27)
+        kl = {s["index"] for s in st if s["kappa_limited"]}
+        b = stage3.budget([x for x in cnt if x["station"] not in kl] or cnt, f_max=1 if refilled else a.f_max)
         if not refilled and b["ppc_factor"] > 1:
             if not a.refill:
                 raise SystemExit("%s: budget needs ppc factor %d; rerun with --refill" % (c, b["ppc_factor"]))
@@ -104,7 +113,10 @@ def main():
                   % (c, b["emptiest_station_particles_stage2"], b["ppc_factor"], path))
             return
         n_sample = b["n_sample"]
-        if a.max_sample and n_sample > a.max_sample:
+        if a.n_sample:
+            n_sample = int(np.ceil(a.n_sample / 1000) * 1000)
+            b = {**b, "n_sample_budget": b["n_sample"], "n_sample": n_sample, "n_sample_fixed": True}
+        elif a.max_sample and n_sample > a.max_sample:
             n_sample = int(np.ceil(a.max_sample / 1000) * 1000)
             b = {**b, "n_sample_budget": b["n_sample"], "n_sample": n_sample, "n_sample_capped": True}
         # decorrelation: 5 near-wall collision times (median along the wall; the
@@ -113,19 +125,21 @@ def main():
         # sampling starts right after it (fix ... start s0), on the averaging period
         s0 = int(np.ceil((start + np.ceil(t_dec / dt)) / 1000) * 1000)
         meta = {"c_lambda": a.c, "cap_L": a.cap_L, "delta_floor_m": floor, "dt_s": dt, "dt2_s": dt2,
-                "kappa_c": a.kappa_c,
+                "kappa_c": a.kappa_c, "n_kappa_limited": len(kl),
                 "dt_rule": "min(dt2, min(delta) / (3 c_bar(T_wall)))", "steps_per_crossing_min": float(
                     delta.min() / (cbar_w * dt)),
                 "ppc_factor": pf_dump if refilled else 1, "n_decor": s0 - start,
                 "n_sample": n_sample, "sample_steps": [s0, s0 + n_sample], "expected_particles": cnt,
                 "budget": b, "validation": v, "lambda_wall_m": lam.tolist(), "delta_m": delta.tolist(),
+                "delta_lambda_m": delta_lam.tolist(),
                 "source_dump": os.path.basename(dump)}
         path = stage3.write_stage3(D, r, st, fr, rep, off, s0 - start, n_sample, dt, meta,
                                    nevery=a.nevery, tag=a.tag, weight=a.weight,
                                    legacy_compare=a.legacy_compare, start=start)
-        print("%s: %d stations (%d corner), decor %d, sample %d (steps %d-%d), expected particles min %.0f"
-              % (os.path.basename(path), len(st), sum(s["corner"] for s in st), s0 - start, n_sample, s0,
-                 s0 + n_sample, min(x["particles"] for x in cnt)))
+        print("%s: %d stations (%d corner, %d curvature-limited), decor %d, sample %d (steps %d-%d), "
+              "expected particles min %.3g (%.3g excluding curvature-limited)"
+              % (os.path.basename(path), len(st), sum(s["corner"] for s in st), len(kl), s0 - start, n_sample, s0,
+                 s0 + n_sample, min(x["particles"] for x in cnt), b["emptiest_station_particles_stage2"]))
 
 
 if __name__ == "__main__":
