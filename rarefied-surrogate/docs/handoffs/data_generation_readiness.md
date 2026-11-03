@@ -492,5 +492,16 @@ ran back to back on 240 ranks in 5 h 49 min; v04 took 48 min and v02 1 h 23 min.
       cases is rerun once a method is chosen.
   - **Campaign job 50811405** ran only v05: the `while read` worker lost the case list to mpirun's stdin.
     It is fixed (`03f70cc`) and resubmitted as job 50834959.
+- **L25 Concave stations and the validation metric (2026-11-03, resolved).**
+  - **Concave walls (v00 c_blob):** chord slabs left an uncovered gas sliver at the wall (coverage 92–96%)
+    and reached 1.09 δ.
+    - **Fix:** concave sag is limited to 2% of δ (convex stays at 10%). v00: 174 → 198 slabs, 1.01 δ, 98.8%.
+  - **Validation metric (v04 ellipse):** it compared each station with the local δ, although a slab is built
+    with the smallest δ of its segments.
+    - **Fix:** it is now judged against the built δ. v04: 99.3%, stations unchanged.
+  - **Gate:** the max wall distance limit is now 1.02 δ.
+  - **Stage-3 reruns:** only v00 and v06 change stations. Their old sets are kept as
+    `stage3_00_thin_preconcave`. The nine others are re-validated (`scripts/revalidate_stations.py`) and
+    re-gated. Job 50921648.
 - **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
   `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.

@@ -34,7 +34,7 @@ sys.path.insert(0, HERE)
 GATES = {   # name: (kind, limit, comparison)  -- tentative limits, from the argon and v08 results
     "dsmc_cd_drift_pct": ("gate", 2.0, "<="),
     "dsmc_edge_weight": ("gate", 1e-3, "<="),
-    "dsmc_station_max_dist_over_delta": ("gate", 1.001, "<="),
+    "dsmc_station_max_dist_over_delta": ("gate", 1.02, "<="),   # sag overreach up to 2 % of delta
     "dsmc_station_min_coverage": ("gate", 0.97, ">="),
     "dsmc_station_max_overlap": ("gate", 0.01, "<="),
     "dsmc_pitot_ratio": ("report", None, None),

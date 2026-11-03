@@ -58,8 +58,12 @@ def wall_lambda(P, dump, h_band, k=6, smooth=9):
     return np.array([np.median(ext[i:i + smooth]) for i in range(n)])
 
 
-def _merge(P, seg, delta, sag_frac, d_ratio=1.15, max_turn_deg=5.0):
-    """Greedy merge of consecutive segments seg[a..b] into chords."""
+def _merge(P, seg, delta, sag_frac, d_ratio=1.15, max_turn_deg=5.0, concave_sag_frac=0.02):
+    """Greedy merge of consecutive segments seg[a..b] into chords. A wall bowing OUT of the gas side
+    of the chord (concave: interior vertices behind the slab's wall face) leaves a sliver of gas between
+    chord and wall that no station covers and pushes the slab's outer face beyond delta, so concave
+    sag is limited to concave_sag_frac * delta (convex sag, which only puts slab area inside the body,
+    to sag_frac * delta). Readiness: v00 c_blob, concave stations covered 92-96 % at 1.06-1.09 delta."""
     groups, a = [], 0
     while a < len(seg):
         b = a
@@ -68,10 +72,10 @@ def _merge(P, seg, delta, sag_frac, d_ratio=1.15, max_turn_deg=5.0):
             A, B = P[i0], P[(i1 + 1) % len(P)]
             pts = P[[(seg[j] + 1) % len(P) for j in range(a, b + 1)]]   # interior vertices
             t = (B - A) / np.linalg.norm(B - A)
-            sag = np.abs((pts - A) @ np.array([-t[1], t[0]]))
+            off = (pts - A) @ np.array([-t[1], t[0]])          # + gas side (the slab normal), - body side
             dmin, dmax = delta[seg[a:b + 2]].min(), delta[seg[a:b + 2]].max()
-            if sag.max() > sag_frac * dmin or dmax > d_ratio * dmin:   # keep delta ~uniform per slab
-                break
+            if off.max() > sag_frac * dmin or -off.min() > concave_sag_frac * dmin or dmax > d_ratio * dmin:
+                break                                          # (last: keep delta ~uniform per slab)
             # no slab may span more than max_turn_deg of wall turning (never merge
             # across a sharp vertex, however short its neighbouring segments are)
             e = P[(seg[a:b + 2] + 1) % len(P)] - P[seg[a:b + 2]]
@@ -305,8 +309,8 @@ def _inside_station(st, X):
 
 def validate(P, delta, stations, n_mc=4000, seed=0):
     """Per station: fraction of its area inside the body, max wall distance of a
-    sampled point / local delta, and the fraction of the near-wall band
-    (distance <= 0.9 delta along its arc) that the station covers."""
+    sampled point / built delta, and the fraction of the near-wall band
+    (distance <= 0.9 built delta along its arc) that the station covers."""
     from rarefied.sparta.stage2 import wall_distance
     rng = np.random.default_rng(seed)
     body = Path(P)
@@ -317,6 +321,14 @@ def validate(P, delta, stations, n_mc=4000, seed=0):
         t = np.clip(((X[:, None, :] - A) * AB).sum(2) / L2, 0, 1)
         return np.linalg.norm(X[:, None, :] - (A + t[..., None] * AB), axis=2).argmin(1)
 
+    # thickness actually built per wall segment: a slab uses the smallest delta of its segments, so
+    # judging it against a larger local delta flags a deliberately thinner station as "uncovered"
+    # (v04 ellipse, delta varying 53 mm - 1.6 m along the wall)
+    built = np.asarray(delta, float).copy()
+    for st in stations:
+        for pt in st["parts"]:
+            if pt["kind"] == "slab":
+                built[np.asarray(pt["segs"]) % len(P)] = pt["delta"]
     rows = []
     for st in stations:
         pts = np.vstack([polygon(pt) for pt in st["parts"] if len(polygon(pt))])
@@ -334,7 +346,7 @@ def validate(P, delta, stations, n_mc=4000, seed=0):
         inbody = body.contains_points(X)
         dist = wall_distance(X[:, 0], X[:, 1], P)
         seg = nearest_seg(X)
-        dloc = delta[seg]
+        dloc = built[seg]                    # the thickness each slab was BUILT with (min delta over its segs)
         gas_in = ins & ~inbody
         own = np.isin(seg, st["segs"])
         band = own & ~inbody & (dist <= 0.9 * dloc)
