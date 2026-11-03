@@ -503,5 +503,9 @@ ran back to back on 240 ranks in 5 h 49 min; v04 took 48 min and v02 1 h 23 min.
   - **Stage-3 reruns:** only v00 and v06 change stations. Their old sets are kept as
     `stage3_00_thin_preconcave`. The nine others are re-validated (`scripts/revalidate_stations.py`) and
     re-gated. Job 50921648.
+  - **Result (35 min):** **7 of 11 now pass** (v00, v02, v04, v07, v08, v09, v10). The rest fail only on:
+    - **Cp at rounded leading edges (L24):** v03 7.8%, v05 17.1%, v06 12.8%;
+    - **the AERO-F drag-steadiness gate:** v01 1.7e-4, v05 3.9e-4, v06 2.8e-4 (limit 1e-4).
+    v00 is Cp 2.0, total Ch 1.2; station coverage is ≥ 97.2% on every case.
 - **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
   `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.
