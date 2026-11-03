@@ -91,14 +91,20 @@ def compute(D, R, set_="stage3_00_thin", key="v1_K4"):
     phi, wind = g("phi"), g("windward").astype(bool)
     pk = np.abs(g("Ch_total_dsmc")).max()
     err = lambda a_, b_: 100 * np.abs(g(a_) - g(b_)) / pk
+    corner = g("corner").astype(bool)
 
     W = lambda k_: g(k_)[wind].sum()
     summ = {
         "peak_abs_Ch_total": pk,
-        "max_err_pct": {"q_rot_stat_vs_erot": err("Ch_rot_stat", "Ch_rot_dsmc").max(),
-                        "q_rot_dep_vs_erot": err("Ch_rot_dep", "Ch_rot_dsmc").max(),
-                        "q_w_dep_vs_etot": err("Ch_total_dep", "Ch_total_dsmc").max(),
-                        "q_trans_B_vs_ke": err("Ch_trans_B", "Ch_trans_dsmc").max()},
+        # non-corner stations (as the Cp / Cf checks); corner stations (sharp vertices, readiness L24)
+        # are reported apart so they do not decide the gates
+        "max_err_pct": {"q_rot_stat_vs_erot": err("Ch_rot_stat", "Ch_rot_dsmc")[~corner].max(),
+                        "q_rot_dep_vs_erot": err("Ch_rot_dep", "Ch_rot_dsmc")[~corner].max(),
+                        "q_w_dep_vs_etot": err("Ch_total_dep", "Ch_total_dsmc")[~corner].max(),
+                        "q_trans_B_vs_ke": err("Ch_trans_B", "Ch_trans_dsmc")[~corner].max()},
+        "max_err_pct_corner_stations": ({"q_rot_dep_vs_erot": err("Ch_rot_dep", "Ch_rot_dsmc")[corner].max(),
+                                         "q_w_dep_vs_etot": err("Ch_total_dep", "Ch_total_dsmc")[corner].max(),
+                                         "n": int(corner.sum())} if corner.any() else {"n": 0}),
         "T_rot_in_stat_vs_surf_pct": {"max_abs": float(np.max(np.abs(g("T_rot_in_stat") / g("T_rot_in_surf") - 1)) * 100),
                                       "windward_max_abs": float(np.max(np.abs(g("T_rot_in_stat")[wind] /
                                                                               g("T_rot_in_surf")[wind] - 1)) * 100)},
