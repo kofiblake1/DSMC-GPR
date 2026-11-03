@@ -507,5 +507,19 @@ ran back to back on 240 ranks in 5 h 49 min; v04 took 48 min and v02 1 h 23 min.
     - **Cp at rounded leading edges (L24):** v03 7.8%, v05 17.1%, v06 12.8%;
     - **the AERO-F drag-steadiness gate:** v01 1.7e-4, v05 3.9e-4, v06 2.8e-4 (limit 1e-4).
     v00 is Cp 2.0, total Ch 1.2; station coverage is ≥ 97.2% on every case.
+- **L26 AERO-F drag drift at the 1e-7 stop (2026-11-03, resolved by test).** On v01, v05 and v06 the drag still
+  varied by 1.7–3.9e-4 over 100 iterations at 1e-7.
+  - **Test:** continuing to 1e-8 (job 50926243) took 3–18 min per case at 240 ranks, and the drag variation
+    fell to 1.4e-5 / 3.8e-6 / 4.1e-6. The drag values changed by ≤ 0.05%. v01 now passes every gate.
+  - **Recipe question (user decision):** stop at 1e-8, or keep 1e-7 plus the drag-steadiness check with a
+    continuation when it fails.
+- **L24 prototype result (job 50927043, δ ≤ 0.2 R via `stage3_decks --kappa-c 0.2`, set `stage3_00_thin_k`).**
+  - **Mechanism:** across the four cases checked, the station Cp error is controlled by δ·κ: ≤ 0.7% below
+    0.1, up to 8% for 0.3–1, 5–33% above 1.
+  - **Cp improves on every case:** v05 17.1 → 5.6%, v03 7.8 → 1.5%, v06 12.8 → 4.9%. **v03 passes
+    everything** (Cf 1.1%, total Ch 1.2%).
+  - **v05 and v06 got worse on Cf / total Ch** (9.8 / 9.2%, 3.8 / 9.4%). The worst stations are the thinnest
+    (7–25 µm) and see only 2–8 particles per sample (0.7–2.5e5 raw). This is noise or a thin-station bias;
+    to be separated with longer sampling (stage 3 took only 3–5 min).
 - **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
   `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.
