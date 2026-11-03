@@ -321,6 +321,21 @@ Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run dir
 - **NS no-slip wall vs DSMC:** Cp 11%, Cf about 1.8×, Ch about 2× (about 1.5× counting only NS's
   translational conduction share, Eucken 0.77). Same signs and shapes.
 
+**Update 2026-11-03: validation set complete** (`$SCRATCH/air_validation_v1_240`, job 50834959). All 11 cases
+ran back to back on 240 ranks in 5 h 49 min; v04 took 48 min and v02 1 h 23 min.
+- **Solvers:** every AERO-F run reached 1e-7, and every DSMC chain completed with drag drift ≤ 0.5%.
+- **Gates:** 5 pass (v02, v07, v08, v09, v10).
+- **Flux targets** (Hermite B v1_K4, CFD density, θ_r rotation), non-corner stations:
+  - **Cf, q_rot and total Ch pass on all 11:** Cf ≤ 3.0%, q_rot ≤ 1.7%, total Ch ≤ 4.4%.
+  - **Cp passes on 8 of 11.** It fails at rounded leading edges (L24): v05 17.1%, v06 12.8%, v03 7.8%.
+- **Other failures:**
+  - **AERO-F drag steadiness** (residual at 1e-7, but drag still changing by more than 1e-4 over 100
+    iterations): v05 3.9e-4, v06 2.8e-4, v01 1.7e-4.
+  - **Station geometry validation:** v00 (concave c_blob: max wall distance 1.09 δ, coverage 92.4%), v04
+    (coverage 96.8%, limit 97%), v01 (1.012 δ).
+- **θ_r spans −0.88 to +0.36.** It is positive (T_rot,in > T_cfd) only on the cold-wall, low-Kn cases v02
+  and v04.
+
 **Blockers** (decide or fix before launching):
 - **L1 Validation scope vs campaign scope.** Everything above is validated for **argon, Mach 10, T_w 500 K,
   T∞ 200 K, a 0.3048 m cylinder**. The campaign is **air**, Mach 5–10, T_w up to 2500 K, T∞ 187–359 K, sharp
