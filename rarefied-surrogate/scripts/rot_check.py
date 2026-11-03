@@ -36,15 +36,15 @@ K_B = 1.380649e-23
 SCR = os.environ.get("SCRATCH", "")
 
 
-def compute(D, R, set_="stage3_00_thin", key="v1_K4"):
+def compute(D, R, set_="stage3_00_thin", key="v1_K4", tag=""):
     """Per-station rotational check rows and the summary (see the module docstring)."""
     row = json.load(open(os.path.join(D, "case.json")))["row"]
     meta = json.load(open(os.path.join(D, "out", set_, "stations.json")))
-    tj = json.load(open(os.path.join(R, "targets.json")))
+    tj = json.load(open(os.path.join(R, "targets%s.json" % tag)))
     if tj.get("station_set") != set_:
         raise SystemExit("targets.json is for set %s, not %s" % (tj.get("station_set"), set_))
     tg = {t["station"]: t for t in tj["stations"]}
-    cfd = {c["station"]: c for c in json.load(open(os.path.join(R, "cfd_stations.json")))["stations"]}
+    cfd = {c["station"]: c for c in json.load(open(os.path.join(R, "cfd_stations%s.json" % tag)))["stations"]}
     cg = json.load(open(os.path.join(D, "case_gas.json")))
     P = stage2.read_surf(os.path.join(D, cg["surf"]))
     seglen = np.linalg.norm(np.roll(P, -1, axis=0) - P, axis=1)
@@ -131,9 +131,10 @@ def main():
     ap.add_argument("--aerof", default=os.path.join(SCR, "air_validation_v1/aerof/v08_fourier_blob_4"))
     ap.add_argument("--set", default="stage3_00_thin_rot")
     ap.add_argument("--key", default="v1_K4")
+    ap.add_argument("--tag", default="", help="targets / cfd_stations file suffix (alternative sets)")
     a = ap.parse_args()
     D, R = a.sparta, a.aerof
-    rows, summ, nd, Tw = compute(D, R, a.set, a.key)
+    rows, summ, nd, Tw = compute(D, R, a.set, a.key, a.tag)
     g = lambda key: np.array([x[key] for x in rows])
     phi, wind = g("phi"), g("windward").astype(bool)
     pk = summ["peak_abs_Ch_total"]
@@ -151,7 +152,7 @@ def main():
                           x["Ch_total_dsmc"], x["Ch_total_dep"], 100 * abs(x["Ch_total_dep"] - x["Ch_total_dsmc"]) / pk,
                           x["Gamma_in_B"] / x["Gamma_in_stat"]))
     print(json.dumps(summ, indent=1))
-    json.dump({"rows": rows, "summary": summ, "set": a.set, "key": a.key}, open(os.path.join(R, "rot_test.json"), "w"),
+    json.dump({"rows": rows, "summary": summ, "set": a.set, "key": a.key}, open(os.path.join(R, "rot_test%s.json" % a.tag), "w"),
               indent=1, default=float)
 
     import matplotlib
@@ -182,7 +183,7 @@ def main():
     a_.set_title("incoming rotational temperature [K]", loc="left"); a_.legend(frameon=False, fontsize=8)
     fig.suptitle("%s: rotational wall energy flux via $T_{rot,in}$ (set %s; Ch = q / (rho U^3 / 2))"
                  % (os.path.basename(D), a.set), color=INK)
-    out = os.path.join(R, "rot_test.png")
+    out = os.path.join(R, "rot_test%s.png" % a.tag)
     fig.savefig(out, dpi=130, facecolor=BG)
     print("wrote", out)
 

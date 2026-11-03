@@ -64,18 +64,19 @@ def main():
                     help="DSMC Ch truth: trans = SPARTA ke (translational); total = etot (translational + "
                          "rotational, what NS with gamma 1.4 conducts)")
     ap.add_argument("--plot-only", action="store_true", help="reuse cfd_stations.json / targets.json")
+    ap.add_argument("--tag", default="", help="suffix for cfd_stations / targets / figure files (alternative sets)")
     a = ap.parse_args()
     S, R = os.path.abspath(a.sparta_case), os.path.abspath(a.aerof_case)
     case = json.load(open(os.path.join(R, "case.json")))
     sim, L = case["name"], float(case["ref_length"])
     row = json.load(open(os.path.join(S, "case.json")))["row"]
     if a.plot_only:
-        res = json.load(open(os.path.join(R, "cfd_stations.json")))
-        rows = json.load(open(os.path.join(R, "targets.json")))["stations"]
+        res = json.load(open(os.path.join(R, "cfd_stations%s.json" % a.tag)))
+        rows = json.load(open(os.path.join(R, "targets%s.json" % a.tag)))["stations"]
     else:
-        res, _ = CS.extract(R, sim, S, station_set=a.set)
-        rows = TG.build(S, os.path.join(R, "cfd_stations.json"), station_set=a.set)
-        with open(os.path.join(R, "targets.json"), "w") as f:
+        res, _ = CS.extract(R, sim, S, station_set=a.set, out_tag=a.tag)
+        rows = TG.build(S, os.path.join(R, "cfd_stations%s.json" % a.tag), station_set=a.set)
+        with open(os.path.join(R, "targets%s.json" % a.tag), "w") as f:
             json.dump({"case": sim, "station_set": a.set, "stations": rows}, f)
 
     meta = json.load(open(os.path.join(S, "out", a.set, "stations.json"))); meta["_set"] = a.set
@@ -182,7 +183,7 @@ def main():
         a_.set_xlabel("$\\Phi$ about centroid, 0 = upstream [deg]"); a_.set_xticks([-180, -90, 0, 90, 180])
     fig.suptitle("%s: %s, Kn %.3g, Mach %.3g, T_w %.0f K, L %.3g m -- targets with the CFD density (set %s)" % (
         sim, case["gas"], case["kn_vhs"], row["mach"], Tw, L, a.set), color=INK)
-    out = os.path.join(R, "targets.png" if a.ch == "trans" else "targets_ch_total.png")
+    out = os.path.join(R, ("targets%s.png" if a.ch == "trans" else "targets_ch_total%s.png") % a.tag)
     fig.savefig(out, dpi=130, facecolor=BG)
     print("  wrote", out)
 

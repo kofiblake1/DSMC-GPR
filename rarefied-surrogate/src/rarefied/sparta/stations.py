@@ -485,3 +485,16 @@ def stagnation_segments(P, U_dir=(1.0, 0.0), max_angle_deg=5.0):
     leading edge (attached shock), where no pitot check is meaningful."""
     U = np.asarray(U_dir, float) / np.linalg.norm(U_dir)
     return np.flatnonzero(-(outward_normals(P) @ U) >= np.cos(np.radians(max_angle_deg)))
+
+
+def wall_curvature(P, sharp_deg=30.0, smooth=2):
+    """|curvature| [1/m] per wall segment from the polyline: at vertex v, |turn_v| / (half the two
+    adjacent segment lengths); a segment takes the larger of its two vertices, then the running max over
+    +-smooth segments. Sharp vertices (|turn| > sharp_deg, corner stations) contribute 0: a true corner
+    has no finite radius and is handled by its corner station, not by a curvature limit."""
+    n = len(P)
+    L = np.linalg.norm(np.roll(P, -1, axis=0) - P, axis=1)
+    t = np.abs(_turns(P))
+    kv = np.where(t > sharp_deg, 0.0, np.radians(t) / (0.5 * (np.roll(L, 1) + L)))   # vertex v between segs v-1, v
+    ks = np.maximum(kv, np.roll(kv, -1))                                             # segment i: vertices i, i+1
+    return np.max([np.roll(ks, j) for j in range(-smooth, smooth + 1)], axis=0)

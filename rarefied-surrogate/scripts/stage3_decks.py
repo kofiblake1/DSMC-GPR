@@ -35,6 +35,9 @@ def main():
     ap.add_argument("--floor-cells", type=float, default=0.0,
                     help="delta >= this many finest stage-2 cells (the stage-3 dt then shrinks so 3 c_bar(T_wall) dt <= min delta)")
     ap.add_argument("--repeats", type=int, default=2)
+    ap.add_argument("--kappa-c", type=float, default=0.0,
+                    help="curvature limit: delta <= kappa_c / |kappa_wall| (0 = off). Station Cp error is set by "
+                         "delta*kappa: <= 0.7 %% below 0.1, up to 8 %% for 0.3-1, 5-33 %% above 1 (validation set, L24)")
     ap.add_argument("--c", type=float, default=1.0)
     ap.add_argument("--cap-L", type=float, default=0.05)
     ap.add_argument("--ppc", type=float, default=25)
@@ -79,6 +82,9 @@ def main():
     # floor 3 c_bar_w dt2 thickened every station on hot walls / unrefined grids (v08: 14.5 mm vs ~5 mm)
     floor = a.floor_cells * sz["h_finest_m"]
     delta = np.maximum(np.minimum(a.c * lam, a.cap_L * L), floor)
+    if a.kappa_c > 0:
+        kap = S.wall_curvature(P)
+        delta = np.where(kap > 0, np.minimum(delta, a.kappa_c / np.maximum(kap, 1e-300)), delta)
     dt2 = dt
     dt = min(dt2, float(delta.min()) / (3 * cbar_w))
     tau = S.wall_lambda(P, {**d, "lam": d["tau"]}, 2 * h_in)
@@ -107,6 +113,7 @@ def main():
         # sampling starts right after it (fix ... start s0), on the averaging period
         s0 = int(np.ceil((start + np.ceil(t_dec / dt)) / 1000) * 1000)
         meta = {"c_lambda": a.c, "cap_L": a.cap_L, "delta_floor_m": floor, "dt_s": dt, "dt2_s": dt2,
+                "kappa_c": a.kappa_c,
                 "dt_rule": "min(dt2, min(delta) / (3 c_bar(T_wall)))", "steps_per_crossing_min": float(
                     delta.min() / (cbar_w * dt)),
                 "ppc_factor": pf_dump if refilled else 1, "n_decor": s0 - start,
