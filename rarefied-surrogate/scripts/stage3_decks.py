@@ -107,6 +107,13 @@ def main():
         # particles at the nose) and would otherwise force an 8x refill (fixed step count, user 2026-11-03, L27)
         kl = {s["index"] for s in st if s["kappa_limited"]}
         b = stage3.budget([x for x in cnt if x["station"] not in kl] or cnt, f_max=1 if refilled else a.f_max)
+        if kl:
+            # ... but the sampling length follows every station at that ppc factor, capped by --max-sample:
+            # min(budget, 300k) as before the limit (a case without curvature-limited stations keeps its own,
+            # often much shorter, budget; v04 6k steps, not 300k)
+            ball = stage3.budget([{**x, "particles": x["particles"] * b["ppc_factor"]} for x in cnt], f_max=1)
+            b = {**b, "n_sample": ball["n_sample"], "n_sample_lambda_stations": b["n_sample"],
+                 "emptiest_station_particles_all": ball["emptiest_station_particles_stage2"]}
         if not refilled and b["ppc_factor"] > 1:
             if not a.refill:
                 raise SystemExit("%s: budget needs ppc factor %d; rerun with --refill" % (c, b["ppc_factor"]))
