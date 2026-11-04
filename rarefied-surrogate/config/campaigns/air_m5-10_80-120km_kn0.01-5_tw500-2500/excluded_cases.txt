@@ -1,0 +1,8 @@
+# Cases excluded from the campaign (user decision 2026-11-03): the SPARTA surface fails geometry/curves.prepare.
+# One case per line; text after the case name is the reason. Read by scripts/run_campaign.py (--exclude-file).
+c063_c_blob_14   +x ray from the centroid crosses the surface 0 times (station origin ambiguous, M13)
+c100_c_blob_19   +x ray from the centroid crosses the surface 0 times
+c103_c_blob_1    +x ray from the centroid crosses the surface 3 times
+c154_diamond_4   curve is self-intersecting
+c176_c_blob_10   +x ray from the centroid crosses the surface 2 times
+c192_c_blob_13   +x ray from the centroid crosses the surface 2 times

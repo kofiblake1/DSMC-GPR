@@ -38,12 +38,19 @@ def main():
     ap.add_argument("--cases", nargs="+", default=None, help="subset / order (default: every manifest row)")
     ap.add_argument("--time", default="7-00:00:00", help="time limit of the single job (cfarhat maximum 7 days; resubmit to resume)")
     ap.add_argument("--name", default="campaign")
+    ap.add_argument("--exclude-file", default=None,
+                    help="cases to skip, one per line (# comments); default <manifest dir>/excluded_cases.txt if present")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args()
     from build_aerof_case import sparta_stub
     from case_gates import update_ledger
     rows = {r["case"]: r for r in csv.DictReader(open(a.manifest))}
-    cases = a.cases or list(rows)
+    ex = a.exclude_file or os.path.join(os.path.dirname(os.path.abspath(a.manifest)), "excluded_cases.txt")
+    excluded = ({l.split()[0] for l in open(ex) if l.strip() and not l.startswith("#")}
+                if os.path.exists(ex) else set())
+    cases = [c for c in (a.cases or list(rows)) if c not in excluded]
+    if excluded:
+        print("excluded (%s): %s" % (ex, " ".join(sorted(excluded))))
     missing = [c for c in cases if c not in rows]
     if missing:
         raise SystemExit("not in %s: %s" % (a.manifest, missing))
