@@ -1,0 +1,17 @@
+# Excluded from the campaign (2026-11-04): unusable surfaces (geometry/curves.prepare) and the surplus
+# beyond the first 250 good cases (user: 250 cases). One case per line; text after the name is the reason.
+c000_c_blob_14   unusable curve: +x ray from the centroid crosses the surface 0 times (expected 1), so the 
+c042_c_blob_19   unusable curve: +x ray from the centroid crosses the surface 0 times (expected 1), so the 
+c045_c_blob_10   unusable curve: +x ray from the centroid crosses the surface 2 times (expected 1), so the 
+c048_c_blob_1   unusable curve: +x ray from the centroid crosses the surface 3 times (expected 1), so the 
+c116_c_blob_19   unusable curve: +x ray from the centroid crosses the surface 0 times (expected 1), so the 
+c195_c_blob_13   unusable curve: +x ray from the centroid crosses the surface 2 times (expected 1), so the 
+c256_diamond_4   surplus beyond 250 good cases
+c257_biconvex_13   surplus beyond 250 good cases
+c258_fourier_blob_1   surplus beyond 250 good cases
+c259_ellipse_15   surplus beyond 250 good cases
+c260_diamond_sharp_1   surplus beyond 250 good cases
+c261_biconvex_7   surplus beyond 250 good cases
+c262_diamond_sharp_15   surplus beyond 250 good cases
+c263_diamond_sharp_18   surplus beyond 250 good cases
+c264_diamond_15   surplus beyond 250 good cases

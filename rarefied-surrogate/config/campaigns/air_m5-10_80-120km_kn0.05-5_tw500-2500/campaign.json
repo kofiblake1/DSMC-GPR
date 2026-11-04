@@ -1,0 +1,64 @@
+{
+ "n": 265,
+ "seed": 20261104,
+ "ranges": {
+  "mach": [
+   5.0,
+   10.0
+  ],
+  "altitude_km": [
+   80.0,
+   120.0
+  ],
+  "kn": [
+   0.05,
+   5.0
+  ],
+  "t_wall_K": [
+   500.0,
+   2500.0
+  ]
+ },
+ "log_sampled": [
+  "kn"
+ ],
+ "rules": {
+  "inner_box_factor": 1.2,
+  "inner_cell_mfp": 0.5,
+  "inner_cell_max_L": 0.02,
+  "outer_cell_mfp": 1.0,
+  "outer_cell_max_L": 0.25,
+  "margin_upstream_L": 1.0,
+  "margin_downstream_L": 2.0,
+  "margin_lateral_L": 1.5,
+  "margin_min_mfp": 10.0,
+  "margin_max_L": 5.0,
+  "dt_mct": 0.5,
+  "flowthroughs_stage1": 3.0,
+  "ppc_stage1": 25,
+  "ppc_factor_stage3": 4,
+  "dt_transit_cell": 0.5,
+  "aerof_bl_thickness_L": 0.05,
+  "aerof_bl_growth": 1.05,
+  "aerof_nodes_a": 167000.0,
+  "aerof_nodes_b": 25.5,
+  "stage3_steps_kn": [
+   0.0092,
+   0.092,
+   0.92,
+   4.6
+  ],
+  "stage3_steps": [
+   7000.0,
+   45000.0,
+   150000.0,
+   300000.0
+  ],
+  "throughput": 2200000.0
+ },
+ "shape_pools": [
+  "/home/users/kofib/DSMC-GPR/scripts/my_shapes/dataset/manifest.csv",
+  "/home/users/kofib/DSMC-GPR/scripts/my_shapes/dataset_sharp/manifest.csv"
+ ],
+ "gas": "non-reacting N2/O2 (0.79/0.21), SPARTA air.species/air.vss; freestream rho, T from USSA 1976"
+}
