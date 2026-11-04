@@ -45,12 +45,27 @@ def species_files(out_dir, meta, case_dir=None):
 class Stations:
     """The per-species histogram files of one stage-3 output, combined station by station."""
 
-    def __init__(self, out_dir, meta, case_dir=None, step=None):
-        step = meta["sample_steps"][1] if step is None else step
+    def __init__(self, out_dir, meta, case_dir=None, step=None, block=None):
+        """The whole sampling window by default. A set sampled in batch-means blocks (meta n_blocks > 1,
+        readiness L28) is summed over its blocks, which equals the single-window histogram; `block` = k
+        reads block k alone (0-based), `step` one output file."""
+        nbk = int(meta.get("n_blocks", 1))
+        if step is not None:
+            steps = [step]
+        elif nbk > 1:
+            steps = meta["block_steps"] if block is None else [meta["block_steps"][block]]
+        else:
+            if block not in (None, 0):
+                raise ValueError("%s has no batch-means blocks" % out_dir)
+            steps = [meta["sample_steps"][1]]
         self.species = species_files(out_dir, meta, case_dir)
         self.files = {}
         for sp, m, pre in self.species:
-            self.files[sp] = H.read(os.path.join(out_dir, "%s.%d.bin" % (pre, step)))
+            f = None
+            for st_ in steps:
+                g = H.read(os.path.join(out_dir, "%s.%d.bin" % (pre, st_)))
+                f = g if f is None else H.add(f, g)
+            self.files[sp] = f
         hdr0, sts0 = self.files[self.species[0][0]]
         for sp, _, _ in self.species[1:]:
             hdr, sts = self.files[sp]

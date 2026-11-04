@@ -126,7 +126,8 @@ def budget(counts, n_min=400, f_max=8, target_samples=2e6, min_steps=1000, nfreq
 EROT = {"ne": 200, "emax_K": 40000.0}     # erot/k_B histogram: 200 K bins to 40 000 K (+ overflow)
 
 
-def hist_command(station_file, out, n_sample, nevery=10, weight="cell", start=None, species=None, erot=False):
+def hist_command(station_file, out, n_sample, nevery=10, weight="cell", start=None, species=None, erot=False,
+                 nblocks=1):
     """The single fix ave/histo_stations line (3D histograms in each station's
     wall frame; frames and geometry come from the station file). With `start`
     (the step the fix is defined on) its one output is at start + n_sample,
@@ -134,30 +135,39 @@ def hist_command(station_file, out, n_sample, nevery=10, weight="cell", start=No
 
     `species` (a species ID) restricts the fix to that species through a
     one-species mixture hs_<species> (the fix's `mix` keyword); fix HS_<species>,
-    output <out>/hist_<species>.<step>.bin."""
+    output <out>/hist_<species>.<step>.bin.
+
+    `nblocks` > 1 (batch means, readiness L28): the window is split into nblocks consecutive blocks of
+    n_sample / nblocks steps, one output each (the fix zeroes its bins after every output and samples
+    continuously, so the blocks sum exactly to the single-window histogram)."""
+    if n_sample % (nevery * nblocks):
+        raise ValueError("n_sample %d is not a multiple of nevery x nblocks = %d" % (n_sample, nevery * nblocks))
+    nf = n_sample // nblocks
     fid, pre, mix = "HS", "hist", ""
     if species:
         fid, pre, mix = "HS_" + species, "hist_" + species, " mix hs_" + species
     return ("fix                 %s ave/histo_stations %d %d %d %s %g %g %d %s/%s weight %s%s%s%s"
-            % (fid, nevery, n_sample // nevery, n_sample, station_file, HIST["lo"], HIST["hi"],
+            % (fid, nevery, nf // nevery, nf, station_file, HIST["lo"], HIST["hi"],
                HIST["nbins"], out, pre, weight, mix,
                (" erot %d %g" % (EROT["ne"], EROT["emax_K"])) if erot else "",
                "" if start is None else " start %d" % start))
 
 
-def hist_commands(station_file, out, n_sample, species, nevery=10, weight="cell", start=None, erot=False):
+def hist_commands(station_file, out, n_sample, species, nevery=10, weight="cell", start=None, erot=False,
+                  nblocks=1):
     """Histogram fixes for a gas with species `species` (list of IDs) and the
     stations.json `hist_species` entries. One species: the single unfiltered fix
     (output hist.*). Several (air, decision M18): one fix per species, combined
     mass-weighted in post-processing (rarefied.moments.mixture); each fix holds its
     own dense per-rank grid, so sampling memory scales with the species count."""
     if len(species) == 1:
-        return (hist_command(station_file, out, n_sample, nevery, weight, start, erot=erot),
+        return (hist_command(station_file, out, n_sample, nevery, weight, start, erot=erot, nblocks=nblocks),
                 [{"species": species[0], "prefix": "hist"}])
     # filter-only mixtures (never used to insert particles); the explicit temp avoids SPARTA's
     # "streaming velocity and temperature cannot both be zero" check whatever the global defaults
     lines = ["mixture             hs_%s %s temp 300.0" % (sp, sp) for sp in species]
-    lines += [hist_command(station_file, out, n_sample, nevery, weight, start, species=sp, erot=erot)
+    lines += [hist_command(station_file, out, n_sample, nevery, weight, start, species=sp, erot=erot,
+                           nblocks=nblocks)
               for sp in species]
     return "\n".join(lines), [{"species": sp, "prefix": "hist_" + sp} for sp in species]
 
@@ -179,7 +189,7 @@ def legacy_hist_commands(stations, frames, out, n_sample, nevery=10):
 
 
 def write_stage3(case_dir, row, stations, frames, rep, offset, n_decor, n_sample, dt, meta, seed=None,
-                 nevery=10, tag="", weight="cell", legacy_compare=False, start=None):
+                 nevery=10, tag="", weight="cell", legacy_compare=False, start=None, nblocks=1):
     out = "out/stage3_%02d%s" % (rep, tag)
     os.makedirs(os.path.join(case_dir, out), exist_ok=True)
     station_file = "%s/stations.txt" % out
@@ -189,7 +199,7 @@ def write_stage3(case_dir, row, stations, frames, rep, offset, n_decor, n_sample
     # internal-energy moments + erot histogram for gases with rotation (readiness L21)
     hists, hist_species = hist_commands(station_file, out, n_sample, gs.names, nevery, weight,
                                         start=None if start is None else start + n_decor,
-                                        erot=gs.name != "argon")
+                                        erot=gs.name != "argon", nblocks=nblocks)
     for h in hist_species:
         h["mass"] = gs.masses[h["species"]]
     regions = ("\n".join(legacy_hist_commands(stations, frames, out, n_sample, nevery))
@@ -206,7 +216,10 @@ def write_stage3(case_dir, row, stations, frames, rep, offset, n_decor, n_sample
                 wall=wall_block(g["gas"], float(row["T_wall_K"])),
                 common=COMMON.format(mix=g["mix"], dt=dt, every=AVG_EVERY, repeat=AVG_REPEAT,
                                      nfreq=AVG_EVERY * AVG_REPEAT, out=out))
-    meta = {**meta, "restart": restart}
+    meta = {**meta, "restart": restart, "n_blocks": nblocks}
+    if nblocks > 1:      # the output steps of the batch-means blocks (the last is sample_steps[1])
+        s0 = meta["sample_steps"][0]
+        meta["block_steps"] = [s0 + (k + 1) * (n_sample // nblocks) for k in range(nblocks)]
     path = os.path.join(case_dir, "in.stage3_%02d%s" % (rep, tag))
     with open(path, "w") as f:
         f.write(STAGE3.format(**vals))

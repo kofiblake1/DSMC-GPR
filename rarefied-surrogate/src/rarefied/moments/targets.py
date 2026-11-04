@@ -98,8 +98,9 @@ def _scaled(h, r):
 
 
 def build(sparta_case, cfd_json, station_set="stage3_00_thin", Ks=(3, 4, 5), var_scale=(1.0, 2.0),
-          edge_max=EDGE_MAX):
-    """Targets for every station of one case. Returns a list of dicts."""
+          edge_max=EDGE_MAX, block=None):
+    """Targets for every station of one case. Returns a list of dicts. `block` = k: from batch-means
+    block k alone (sets with n_blocks > 1; scripts/block_noise.py)."""
     cfd = json.load(open(cfd_json))
     gs = GAS.get(cfd["flow"].get("gas", "argon"))
     m = gs.m_mean
@@ -107,7 +108,7 @@ def build(sparta_case, cfd_json, station_set="stage3_00_thin", Ks=(3, 4, 5), var
     T_wall = float(cfd["flow"]["wall_temperature"])
     out_dir = os.path.join(sparta_case, "out", station_set)
     meta = json.load(open(os.path.join(out_dir, "stations.json")))
-    mix = MX.Stations(out_dir, meta, sparta_case)
+    mix = MX.Stations(out_dir, meta, sparta_case, block=block)
     c = H.centers(mix.hdr)
     edge = check_edges(mix.edge_fractions(), edge_max)
     cg = json.load(open(os.path.join(sparta_case, "case_gas.json")))

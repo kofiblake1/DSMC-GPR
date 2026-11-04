@@ -35,6 +35,9 @@ def main():
     ap.add_argument("--n-sample", type=int, default=None,
                     help="fixed sampling steps for every case (overrides the budget and --max-sample; campaign "
                          "recipe 300000, user 2026-11-03, L27)")
+    ap.add_argument("--n-blocks", type=int, default=1,
+                    help="batch-means blocks of the sampling window (one histogram output each; they sum to the "
+                         "single-window histogram), for per-station target noise variances (L28)")
     ap.add_argument("--floor-cells", type=float, default=0.0,
                     help="delta >= this many finest stage-2 cells (the stage-3 dt then shrinks so 3 c_bar(T_wall) dt <= min delta)")
     ap.add_argument("--repeats", type=int, default=2)
@@ -135,7 +138,7 @@ def main():
                 "source_dump": os.path.basename(dump)}
         path = stage3.write_stage3(D, r, st, fr, rep, off, s0 - start, n_sample, dt, meta,
                                    nevery=a.nevery, tag=a.tag, weight=a.weight,
-                                   legacy_compare=a.legacy_compare, start=start)
+                                   legacy_compare=a.legacy_compare, start=start, nblocks=a.n_blocks)
         print("%s: %d stations (%d corner, %d curvature-limited), decor %d, sample %d (steps %d-%d), "
               "expected particles min %.3g (%.3g excluding curvature-limited)"
               % (os.path.basename(path), len(st), sum(s["corner"] for s in st), len(kl), s0 - start, n_sample, s0,

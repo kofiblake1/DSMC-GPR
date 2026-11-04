@@ -56,6 +56,32 @@ def read(path):
     return hdr, stations
 
 
+def add(a, b):
+    """Sum of two outputs (hdr, stations) of the same fix and station list (e.g. batch-means blocks of one
+    window, readiness L28): bins, totals, internal-energy moments and histograms add; the header takes
+    the summed nsamples and the later step."""
+    ha, sa = a
+    hb, sb = b
+    for k in ("version", "lo", "hi", "nbins", "nb", "nstations", "weightflag"):
+        if ha[k] != hb[k]:
+            raise ValueError("cannot add histogram outputs: %s differs (%s vs %s)" % (k, ha[k], hb[k]))
+    hdr = {**ha, "nsamples": ha["nsamples"] + hb["nsamples"], "step": max(ha["step"], hb["step"])}
+    out = []
+    for x, y in zip(sa, sb):
+        if x["id"] != y["id"]:
+            raise ValueError("cannot add histogram outputs: station %d vs %d" % (x["id"], y["id"]))
+        flat, inv = np.unique(np.concatenate((x["flat"], y["flat"])), return_inverse=True)
+        w = np.bincount(inv, np.concatenate((x["weight"], y["weight"])), len(flat))
+        raw = np.bincount(inv, np.concatenate((x["raw"], y["raw"])).astype(float), len(flat))
+        st = {**x, "nnz": len(flat), "flat": flat.astype(np.uint32), "weight": w, "raw": np.rint(raw).astype(np.uint32),
+              "total_weight": x["total_weight"] + y["total_weight"], "total_raw": x["total_raw"] + y["total_raw"]}
+        for k in ("emom", "ehist"):
+            if k in x:
+                st[k] = x[k] + y[k]
+        out.append(st)
+    return hdr, out
+
+
 def dense(station, nb, kind="weight"):
     """Dense (nb, nb, nb) array indexed [t, n, z] including the edge bins."""
     H = np.zeros(nb ** 3, float)
