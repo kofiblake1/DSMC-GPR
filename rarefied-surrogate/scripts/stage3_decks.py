@@ -35,6 +35,10 @@ def main():
     ap.add_argument("--n-sample", type=int, default=None,
                     help="fixed sampling steps for every case (overrides the budget and --max-sample; campaign "
                          "recipe 300000, user 2026-11-03, L27)")
+    ap.add_argument("--kappa-max-sample", type=int, default=None,
+                    help="cap for the sampling the curvature-limited stations ask for (their own budget); the case "
+                         "samples max(min(--max-sample, budget), min(this, curvature-limited budget)). Campaign "
+                         "2000000: Cp on rounded noses passes at 2M, not at 300k (v05 5.6 -> 2.9 %%, v06 4.9 -> 2.5 %%, L28)")
     ap.add_argument("--n-blocks", type=int, default=1,
                     help="batch-means blocks of the sampling window (one histogram output each; they sum to the "
                          "single-window histogram), for per-station target noise variances (L28)")
@@ -114,6 +118,9 @@ def main():
             ball = stage3.budget([{**x, "particles": x["particles"] * b["ppc_factor"]} for x in cnt], f_max=1)
             b = {**b, "n_sample": ball["n_sample"], "n_sample_lambda_stations": b["n_sample"],
                  "emptiest_station_particles_all": ball["emptiest_station_particles_stage2"]}
+            bk = stage3.budget([{**x, "particles": x["particles"] * b["ppc_factor"]} for x in cnt
+                                if x["station"] in kl], f_max=1)
+            b["n_sample_kappa_stations"] = bk["n_sample"]
         if not refilled and b["ppc_factor"] > 1:
             if not a.refill:
                 raise SystemExit("%s: budget needs ppc factor %d; rerun with --refill" % (c, b["ppc_factor"]))
@@ -129,6 +136,14 @@ def main():
         elif a.max_sample and n_sample > a.max_sample:
             n_sample = int(np.ceil(a.max_sample / 1000) * 1000)
             b = {**b, "n_sample_budget": b["n_sample"], "n_sample": n_sample, "n_sample_capped": True}
+        if not a.n_sample and a.kappa_max_sample and "n_sample_kappa_stations" in b:
+            nk = min(int(np.ceil(a.kappa_max_sample / 1000) * 1000), b["n_sample_kappa_stations"])
+            if nk > n_sample:          # starved curvature-limited stations extend the run (Cp, L28)
+                n_sample = nk
+                b = {**b, "n_sample": n_sample, "n_sample_kappa_extended": True}
+        if n_sample % (a.nevery * a.n_blocks):
+            n_sample = int(np.ceil(n_sample / (a.nevery * a.n_blocks)) * a.nevery * a.n_blocks)
+            b = {**b, "n_sample": n_sample}
         # decorrelation: 5 near-wall collision times (median along the wall; the
         # max is the near-vacuum wake at high Kn), capped at 2 body transits L / U_inf
         t_dec = min(5 * float(np.median(tau)), 2 * L / float(r["U_inf"]))

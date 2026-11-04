@@ -69,9 +69,14 @@ def compute(S, R, set_, tag="", key="v1_K4"):
     out = []
     for k in sorted(per[0]):
         var = {}
-        for path in per[0][k]:
-            X = np.array([per[b][k][path] for b in range(B)])
-            v = X.var(axis=0, ddof=1) / B
+        # a near-empty station (wake) can lack a leaf in some block (an empty half has no coefficients) or
+        # give log(0): such a target has no usable noise estimate there -> NaN (var = s^2 / B otherwise)
+        paths = set().union(*(per[b][k] for b in range(B)))
+        for path in sorted(paths):
+            vals = [per[b][k].get(path) for b in range(B)]
+            shape = next(np.shape(v) for v in vals if v is not None)
+            X = np.array([np.full(shape, np.nan) if v is None or np.shape(v) != shape else v for v in vals], float)
+            v = X.var(axis=0, ddof=1) / B if np.all(np.isfinite(X)) else np.full(shape, np.nan)
             var[path] = v.tolist() if v.ndim else float(v)
         out.append({"station": k, "var": var})
     return {"n_blocks": B, "station_set": set_, "key": key, "stations": out}

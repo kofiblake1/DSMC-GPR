@@ -543,5 +543,26 @@ ran back to back on 240 ranks in 5 h 49 min; v04 took 48 min and v02 1 h 23 min.
   - **Fixed:** `stage3.expected_counts` reported 0 particles for thin stations (no Monte-Carlo point inside
     the bounding box); it now retries with more points on its own stream, then falls back to the polygon.
   - **Storage:** results stay on `$SCRATCH` until Oak is available (L16). Campaign job time limit: 7 days.
+- **L28 Cp on rounded noses needs 2M steps; batch-means noise output (2026-11-04, user decisions).**
+  - **Sampling rule fix (L27):** the forced 300k made short-budget cases 5-50x slower (v04 6k -> 300k steps,
+    about 5 h). Sampling is min(budget over all stations, 300k); the refill decision still ignores the
+    curvature-limited stations.
+  - **Cp test (job 51016204, v05/v06 at 2M steps, set `stage3_00_thin_k2m`):** Cp 5.6 / 4.9% (300k) ->
+    3.6 / 3.6% (1M) -> **2.86 / 2.45% (2M)**. v06 station 32 went 4.9 -> 3.6 -> 1.2%: noise, not a fixed error.
+    v05 RMS levels off near 1% (mean -0.45%), so 2M is the minimum for it, not a comfortable margin.
+  - **Rule (user, 2026-11-04):** steps = max(min(300k, budget over all stations), min(2M, budget over the
+    curvature-limited stations)) (`stage3_decks --kappa-max-sample 2000000`). On the validation set only
+    v03/v05/v06 extend (about +22-36 min each); campaign estimate +1 to +2.3 days.
+  - **Batch-means blocks (user, 2026-11-04):** every stage-3 set is sampled in 10 consecutive blocks
+    (`--n-blocks 10`); `case_finish.sh` writes `targets_noise.json` (`scripts/block_noise.py`).
+    - Exactness: the summed blocks reproduce the single-window targets to 8e-9 (v06, 123k values).
+    - Calibration vs the 300k -> 1M change on v06: std(z) = 1.09 (log density ratio), 1.11 (Cp), 0.97
+      (total Ch), 1.09 / 1.24 (incoming / outgoing coefficients), 1.49 (Cf), 1.36 (theta_r, 24% beyond 2
+      sigma). Block sigma is right to within about 10-50%; it underestimates theta_r and Cf (possibly slow
+      drift or block correlation), so keep a learned noise term on top of the fixed one.
+    - Storage: 10 histogram outputs per set (about 0.1-0.3 GB per case at 300k); a 2M run also writes about
+      4000 grid / surf dumps. Campaign: about 1M files and a few hundred GB on `$SCRATCH` (quota 20M files,
+      100 TB).
+  - **Excluded:** the 6 cases with unusable surfaces (`excluded_cases.txt`); 194 cases remain.
 - **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
   `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.

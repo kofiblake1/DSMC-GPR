@@ -535,6 +535,15 @@ Further decisions:
   with the curvature-limited ones reported only.
 - **AERO-F:** step 2 stops at Eps 1e-8 (was 1e-7); this removes the drag drift (L26).
 
+### M23 — Curvature-limited cases sample up to 2M steps; batch-means noise variances (2026-11-04) `[eng]`
+- **Sampling:** steps = max(min(300k, budget over all stations), min(2M, budget over the curvature-limited
+  stations)). Cp on rounded noses passes at 2M (v05 2.86%, v06 2.45%) and fails at 300k; this supersedes the
+  fixed-300k part of M22.
+- **Noise:** stage 3 samples in 10 consecutive blocks. Their sum is the target histogram (exact); their spread
+  gives per-target noise variances (`targets_noise.json`) for a fixed-noise GP. Training without noise
+  ignores the file.
+- **Campaign:** 194 cases (6 excluded for unusable surfaces).
+
 ### Open items in section C: status
 - **Argon transport:** resolved. A two-constant Sutherland fit (2.235e-6, 275 K) to SPARTA's VHS
   (ω = 0.734, μ_ref = 5.07e-5 Pa s at 1000 K) with Pr = 0.67.
