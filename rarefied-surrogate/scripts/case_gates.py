@@ -11,7 +11,9 @@ Gates (GATES below; `gate` = blocks the case, `report` = recorded only):
          fields + .exo present
   targets (scripts/rot_check.compute, Hermite B with the CFD density vs the SPARTA surface, windward
          non-corner max, % of each peak): Cp; Cf, q_rot and q_total over the lambda-rule stations only
-         (curvature-limited stations reported apart, L27); rotational q_rot (deployed, from theta_r) vs surface erot
+         (curvature-limited stations reported apart, L27). Noise-aware and NaN-safe (L29): a gate value is
+         the largest error whose station exceeds 3 sigma of its batch-means noise (raw maxima reported);
+         stations without wall impacts are excluded and counted; q_rot is % of max(peak |Ch_rot|, peak |Ch_total|); rotational q_rot (deployed, from theta_r) vs surface erot
          and total q_w vs etot as % of peak |Ch_total|
 Writes <aerof_case>/gates.json and updates the ledger entry {case: {"gates": ..., "status": pass|fail, ...}}.
 Exit 0 if every `gate` passes, 1 otherwise.
@@ -51,6 +53,7 @@ GATES = {   # name: (kind, limit, comparison)  -- tentative limits, from the arg
     "targets_kappa_limited_n": ("report", None, None),
     "targets_kappa_limited_Cf_pct": ("report", None, None),
     "targets_kappa_limited_q_total_pct": ("report", None, None),
+    "targets_no_wall_hit_stations": ("report", None, None),
 }
 
 
@@ -124,15 +127,21 @@ def aerof_checks(R):
 def target_checks(D, R, set_, key):
     import rot_check
     rows, summ, _, _ = rot_check.compute(D, R, set_, key)
-    # Cp over every non-corner windward station; Cf / q_rot / q_total over the lambda-rule stations, with
-    # the curvature-limited ones (fixed step count -> sampling noise, user 2026-11-03, L27) reported only
-    b, bl = summ["B_vs_surface_windward_pct"], summ["B_vs_surface_windward_pct_lambda_stations"]
-    ml, mk = summ["max_err_pct_lambda_stations"], summ["max_err_pct_kappa_limited"]
-    return {"targets_Cp_pct": b["Cp"], "targets_Cf_pct": bl["Cf"],
-            "targets_q_rot_pct": ml["q_rot_dep_vs_erot"], "targets_q_total_pct": ml["q_w_dep_vs_etot"],
-            "targets_kappa_limited_n": mk["n"], "targets_kappa_limited_Cf_pct": mk["Cf"],
-            "targets_kappa_limited_q_total_pct": mk["q_w_dep_vs_etot"],
-            "theta_r_windward": summ["theta_r_range_windward"], "rot_over_trans": summ["windward_integrated"]["rot_over_trans_dsmc"]}
+    # noise-aware, NaN-safe gate values (readiness L29): the largest error among stations whose error exceeds
+    # 3 sigma of the batch-means noise (unknown sigma counts as significant); the raw maxima are reported.
+    # Cp over every non-corner windward station; Cf / q_rot / q_total over the lambda-rule stations (L27);
+    # q_rot as % of max(peak |Ch_rot|, peak |Ch_total|) (hot walls: rotation opposing translation makes Ch_total small)
+    G, mk = summ["gates"], summ["max_err_pct_kappa_limited"]
+    out = {"targets_Cp_pct": G["Cp"]["significant_max"], "targets_Cf_pct": G["Cf"]["significant_max"],
+           "targets_q_rot_pct": G["q_rot"]["significant_max"], "targets_q_total_pct": G["q_total"]["significant_max"],
+           "targets_kappa_limited_n": mk["n"], "targets_kappa_limited_Cf_pct": mk["Cf"],
+           "targets_kappa_limited_q_total_pct": mk["q_w_dep_vs_etot"],
+           "targets_no_wall_hit_stations": summ["n_no_wall_hits"],
+           "theta_r_windward": summ["theta_r_range_windward"], "rot_over_trans": summ["windward_integrated"]["rot_over_trans_dsmc"]}
+    for q in ("Cp", "Cf", "q_rot", "q_total"):
+        out["targets_%s_pct_raw" % q] = G[q]["raw_max"]
+        out["targets_%s_worst_z" % q] = G[q]["worst_z"]
+    return out
 
 
 def judge(vals):

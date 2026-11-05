@@ -564,5 +564,24 @@ ran back to back on 240 ranks in 5 h 49 min; v04 took 48 min and v02 1 h 23 min.
       4000 grid / surf dumps. Campaign: about 1M files and a few hundred GB on `$SCRATCH` (quota 20M files,
       100 TB).
   - **Excluded:** the 6 cases with unusable surfaces (`excluded_cases.txt`); 194 cases remain.
+- **L29 Target gates: NaN-safe, noise-aware, rotational normalisation (2026-11-05, user go-ahead).**
+  - **Problems in campaign v2:**
+    - c014/c015 (tiny NACA at Kn ~3) had lee-side trailing-edge stations with no wall impacts; their surface
+      values were 0/0, and the NaN spread through the peak normalisation into every target gate.
+    - c001 (hot wall, Kn 3) failed q_rot at 1.4 sigma. Rotation opposed translation, so peak |Ch_total| was
+      small and the percentages were inflated.
+  - **Rule (`rot_check.compute` summary `gates`, `case_gates.target_checks`):**
+    - A target gate value is the largest error, among the gated stations, whose station error exceeds 3 sigma
+      of its batch-means noise (`targets_noise.json`; unknown sigma counts as significant). The raw maxima
+      and the worst z are reported (`targets_*_raw`, `targets_*_worst_z`).
+    - Stations without wall impacts are excluded and counted (`targets_no_wall_hit_stations`).
+    - q_rot is % of max(peak |Ch_rot|, peak |Ch_total|). Peak |Ch_rot| alone inflated cold-wall cases
+      (c010 0.9 -> 3.5%).
+  - **Re-gated c001-c023** (old files kept as `gates_pre_l29.json`): 18 pass; 5 real failures remain.
+    - c002: AERO-F stall at 2.25e-8.
+    - c009: AERO-F negative pressure in the far field, then a crash; no CFD.
+    - c008, c018: station dist/delta 4.6 / 5.4 at the NACA trailing edge, where delta jumps about 20x across
+      a station at a curvature jump.
+    - c011: Cp 3.3% at 6 sigma, on a curvature-limited station near a vertex.
 - **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
   `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.

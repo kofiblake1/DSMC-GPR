@@ -104,53 +104,89 @@ def compute(D, R, set_="stage3_00_thin", key="v1_K4", tag=""):
                      "Cf_dsmc": -float(trac @ th) / q_inf, "Cf_B": mo["pt"] / q_inf,
                      "corner": bool(sm.get("corner", False)), "kappa_limited": klim[k]})
     rows.sort(key=lambda x: x["phi"])
-    g = lambda key: np.array([x[key] for x in rows])
+    # per-station sampling noise of the station-side values (batch-means blocks, targets_noise.json, L28)
+    npath = os.path.join(R, "targets_noise%s.json" % tag)
+    nz = {x["station"]: x["var"] for x in json.load(open(npath))["stations"]} if os.path.exists(npath) else {}
+    sq = lambda v: float(np.sqrt(v)) if v is not None and np.isfinite(v) and v >= 0 else float("nan")
+    for x in rows:
+        v = nz.get(x["station"], {})
+        x["sigma_Cp"], x["sigma_Cf"] = sq(v.get("derived.Cp_B")), sq(v.get("derived.Cf_B"))
+        x["sigma_Ch_total"] = sq(v.get("derived.Ch_total_B"))
+        x["sigma_Ch_rot"] = sq(v.get("rot.q_rot")) / e_inf
+        x["no_wall_hits"] = not np.isfinite(x["Gamma_in_surf"])   # no impacts in the window: surface values 0/0
+    g = lambda key: np.array([x[key] for x in rows], float)
     phi, wind = g("phi"), g("windward").astype(bool)
-    pk = np.abs(g("Ch_total_dsmc")).max()
-    err = lambda a_, b_: 100 * np.abs(g(a_) - g(b_)) / pk
+    nmax = lambda a: float(np.nanmax(a)) if np.isfinite(a).any() else float("nan")   # NaN-safe max
+    pk = nmax(np.abs(g("Ch_total_dsmc")))
+    pk_rot = nmax(np.abs(g("Ch_rot_dsmc")))
+    err = lambda a_, b_, p_=None: 100 * np.abs(g(a_) - g(b_)) / (pk if p_ is None else p_)
     corner = g("corner").astype(bool)
     klm = g("kappa_limited").astype(bool)
+    hits = ~g("no_wall_hits").astype(bool)
     full = ~corner & ~klm                  # lambda-rule stations: the Cf / Ch gates (L27)
-    mx = lambda e, m: float(e[m].max()) if m.any() else float("nan")
-    wmax = lambda q, m: (float(100 * np.max(np.abs(g(q + "_B") - g(q + "_dsmc"))[wind & m])
-                               / np.max(np.abs(g(q + "_dsmc")))) if (wind & m).any() else float("nan"))
+    mx = lambda e, m: nmax(e[m]) if m.any() else float("nan")
+    cpk = lambda q: nmax(np.abs(g(q + "_dsmc")))
+    wmax = lambda q, m: mx(100 * np.abs(g(q + "_B") - g(q + "_dsmc")) / cpk(q), wind & m)
 
-    W = lambda k_: g(k_)[wind].sum()
+    def gate(a_, b_, sig, peak, m, zmax=3.0):
+        """Noise-aware gate value (readiness L29): the largest error (% of `peak`) among the stations in m whose
+        error is significant, |error| > zmax sigma (sigma unknown counts as significant); also the raw max."""
+        d = np.abs(g(a_) - g(b_))
+        e = 100 * d / peak
+        ok = m & np.isfinite(e)
+        z = d / g(sig)
+        sig_ = ok & ~(z <= zmax)
+        i = int(np.nanargmax(np.where(ok, e, np.nan))) if ok.any() else None
+        return {"significant_max": mx(e, sig_) if sig_.any() else (0.0 if ok.any() else float("nan")),
+                "raw_max": mx(e, ok), "worst_station": rows[i]["station"] if i is not None else None,
+                "worst_z": float(z[i]) if i is not None else float("nan"), "n": int(ok.sum()),
+                "zmax": zmax, "peak": peak}
+
+    W = lambda k_: float(np.nansum(g(k_)[wind]))
     summ = {
-        "peak_abs_Ch_total": pk,
+        "peak_abs_Ch_total": pk, "peak_abs_Ch_rot": pk_rot,
+        "n_no_wall_hits": int((~hits).sum()), "noise_file": os.path.basename(npath) if nz else None,
+        # target gates (case_gates): noise-aware, NaN-safe; Cp over the windward non-corner stations, Cf over the
+        # windward lambda-rule ones; q_rot (% of max(peak |Ch_rot|, peak |Ch_total|)) and q_total (% of peak |Ch_total|) over the
+        # non-corner lambda-rule stations (L27, L29)
+        "gates": {"Cp": gate("Cp_B", "Cp_dsmc", "sigma_Cp", cpk("Cp"), wind & ~corner & hits),
+                  "Cf": gate("Cf_B", "Cf_dsmc", "sigma_Cf", cpk("Cf"), wind & full & hits),
+                  # % of max(peak |Ch_rot|, peak |Ch_total|): hot walls (rotation opposing translation) make the
+                  # total small; cold walls make rotation small; the larger peak keeps both meaningful
+                  "q_rot": gate("Ch_rot_dep", "Ch_rot_dsmc", "sigma_Ch_rot", max(pk_rot, pk), full & hits),
+                  "q_total": gate("Ch_total_dep", "Ch_total_dsmc", "sigma_Ch_total", pk, full & hits)},
         # non-corner stations (as the Cp / Cf checks); corner stations (sharp vertices, readiness L24)
         # are reported apart so they do not decide the gates
-        "max_err_pct": {"q_rot_stat_vs_erot": err("Ch_rot_stat", "Ch_rot_dsmc")[~corner].max(),
-                        "q_rot_dep_vs_erot": err("Ch_rot_dep", "Ch_rot_dsmc")[~corner].max(),
-                        "q_w_dep_vs_etot": err("Ch_total_dep", "Ch_total_dsmc")[~corner].max(),
-                        "q_trans_B_vs_ke": err("Ch_trans_B", "Ch_trans_dsmc")[~corner].max()},
+        "max_err_pct": {"q_rot_stat_vs_erot": mx(err("Ch_rot_stat", "Ch_rot_dsmc"), ~corner),
+                        "q_rot_dep_vs_erot": mx(err("Ch_rot_dep", "Ch_rot_dsmc"), ~corner),
+                        "q_w_dep_vs_etot": mx(err("Ch_total_dep", "Ch_total_dsmc"), ~corner),
+                        "q_trans_B_vs_ke": mx(err("Ch_trans_B", "Ch_trans_dsmc"), ~corner)},
         # the same over the lambda-rule stations only (excluding curvature-limited ones, which carry the
-        # fixed-step-count sampling noise, L27): these decide the Cf / q_rot / q_total gates
+        # fixed-step-count sampling noise, L27); q_rot also as % of peak |Ch_rot| (L29)
         "max_err_pct_lambda_stations": {"q_rot_dep_vs_erot": mx(err("Ch_rot_dep", "Ch_rot_dsmc"), full),
+                                        "q_rot_dep_vs_erot_of_rot_peak": mx(err("Ch_rot_dep", "Ch_rot_dsmc", pk_rot), full),
                                         "q_w_dep_vs_etot": mx(err("Ch_total_dep", "Ch_total_dsmc"), full)},
         "max_err_pct_kappa_limited": {"q_rot_dep_vs_erot": mx(err("Ch_rot_dep", "Ch_rot_dsmc"), klm & ~corner),
                                       "q_w_dep_vs_etot": mx(err("Ch_total_dep", "Ch_total_dsmc"), klm & ~corner),
                                       "Cf": wmax("Cf", klm & ~corner), "n": int((klm & ~corner).sum())},
         "B_vs_surface_windward_pct_lambda_stations": {q: wmax(q, full) for q in ("Cp", "Cf")},
-        "max_err_pct_corner_stations": ({"q_rot_dep_vs_erot": err("Ch_rot_dep", "Ch_rot_dsmc")[corner].max(),
-                                         "q_w_dep_vs_etot": err("Ch_total_dep", "Ch_total_dsmc")[corner].max(),
+        "max_err_pct_corner_stations": ({"q_rot_dep_vs_erot": mx(err("Ch_rot_dep", "Ch_rot_dsmc"), corner),
+                                         "q_w_dep_vs_etot": mx(err("Ch_total_dep", "Ch_total_dsmc"), corner),
                                          "n": int(corner.sum())} if corner.any() else {"n": 0}),
-        "T_rot_in_stat_vs_surf_pct": {"max_abs": float(np.max(np.abs(g("T_rot_in_stat") / g("T_rot_in_surf") - 1)) * 100),
-                                      "windward_max_abs": float(np.max(np.abs(g("T_rot_in_stat")[wind] /
-                                                                              g("T_rot_in_surf")[wind] - 1)) * 100)},
+        "T_rot_in_stat_vs_surf_pct": {"max_abs": nmax(np.abs(g("T_rot_in_stat") / g("T_rot_in_surf") - 1)) * 100,
+                                      "windward_max_abs": nmax(np.abs(g("T_rot_in_stat")[wind] /
+                                                                      g("T_rot_in_surf")[wind] - 1)) * 100},
         "windward_integrated": {"Ch_rot_dsmc": W("Ch_rot_dsmc"), "Ch_rot_stat": W("Ch_rot_stat"),
                                 "Ch_rot_dep": W("Ch_rot_dep"), "Ch_total_dsmc": W("Ch_total_dsmc"),
                                 "Ch_total_dep": W("Ch_total_dep"), "rot_over_trans_dsmc": W("Ch_rot_dsmc") / W("Ch_trans_dsmc")},
         # Cp, Cf, translational Ch of Hermite (B) with the CFD density, windward non-corner max, % of each peak
-        "B_vs_surface_windward_pct": {
-            q: float(100 * np.max(np.abs(g(q + "_B") - g(q + "_dsmc"))[wind & ~g("corner").astype(bool)])
-                     / np.max(np.abs(g(q + "_dsmc")))) for q in ("Cp", "Cf")},
-        "theta_r_range": [float(g("theta_r").min()), float(g("theta_r").max())],
-        "theta_r_range_windward": [float(g("theta_r")[wind].min()), float(g("theta_r")[wind].max())],
-        "T_rot_minus_T_cfd_range_K": [float((g("T_rot_in_stat") - g("T_cfd")).min()),
-                                      float((g("T_rot_in_stat") - g("T_cfd")).max())],
-        "Gamma_B_over_stat_range": [float((g("Gamma_in_B") / g("Gamma_in_stat")).min()),
-                                    float((g("Gamma_in_B") / g("Gamma_in_stat")).max())],
+        "B_vs_surface_windward_pct": {q: wmax(q, ~corner) for q in ("Cp", "Cf")},
+        "theta_r_range": [float(np.nanmin(g("theta_r"))), float(np.nanmax(g("theta_r")))],
+        "theta_r_range_windward": [float(np.nanmin(g("theta_r")[wind])), float(np.nanmax(g("theta_r")[wind]))],
+        "T_rot_minus_T_cfd_range_K": [float(np.nanmin(g("T_rot_in_stat") - g("T_cfd"))),
+                                      float(np.nanmax(g("T_rot_in_stat") - g("T_cfd")))],
+        "Gamma_B_over_stat_range": [float(np.nanmin(g("Gamma_in_B") / g("Gamma_in_stat"))),
+                                    float(np.nanmax(g("Gamma_in_B") / g("Gamma_in_stat")))],
     }
     return rows, summ, nd, Tw
 
