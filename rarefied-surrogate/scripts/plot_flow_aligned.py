@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 
 R = os.path.expandvars("$SCRATCH/air_campaign_v2")
 ledger = json.load(open(R + "/ledger.json"))
-d = {k: [] for k in ("angle", "radius", "kn", "mach", "a100", "a300", "a020")}
+d = {k: [] for k in ("angle", "radius", "kn", "mach", "altitude", "a100", "a300", "a020")}
 for case, entry in ledger.items():
     if entry["status"] != "pass":
         continue
@@ -23,15 +23,17 @@ for case, entry in ledger.items():
         d["radius"].append(min(1 / kL, 1e3) if kL > 0 else 1e3)
         d["kn"].append(float(row["kn"]))
         d["mach"].append(float(row["mach"]))
+        d["altitude"].append(float(row["altitude_km"]))
         d["a100"].append(sign * c[1][0][0])
         d["a300"].append(sign * c[3][0][0])
         d["a020"].append(c[0][2][0])
 
-plots = [("a100", "angle"), ("a100", "radius"), ("a100", "kn"),
+plots = [("a100", "angle"), ("a100", "radius"), ("a100", "kn"), ("a100", "altitude"),
          ("a300", "angle"), ("a300", "kn"),
          ("a020", "mach"), ("a020", "kn")]
 xlabel = {"angle": "angle about centroid [deg] (0 = facing the flow)",
-          "radius": "local radius of curvature / body length (1e3 = flat)", "kn": "Kn", "mach": "Mach number"}
+          "radius": "local radius of curvature / body length (1e3 = flat)", "kn": "Kn", "mach": "Mach number",
+          "altitude": "altitude [km]"}
 for y, x in plots:
     plt.figure()
     plt.scatter(d[x], d[y], s=4)
