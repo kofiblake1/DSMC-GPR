@@ -58,14 +58,30 @@ def window_files(out, pattern, s0, s1):
 
 
 def surf_window(out, s0, s1):
-    """Per-element mean over the window; elements' hit counts summed."""
-    acc = None
+    """Per-element mean over the window; elements' hit counts summed. A dump with the wrong number of
+    surface elements (a truncated write: campaign v2 c123 had one with 307 of 512 rows and no header) is
+    skipped with a warning; the element count is the most common one and the mean is over complete dumps."""
     fs = window_files(out, "surf.*.dump", s0, s1)
+    arrs = []
     for f in fs:
-        a = np.loadtxt(f, skiprows=9)
+        try:
+            arrs.append(np.loadtxt(f, skiprows=9, ndmin=2))
+        except ValueError:
+            arrs.append(None)
+    counts = [a.shape[0] for a in arrs if a is not None]
+    nel = max(set(counts), key=counts.count) if counts else 0
+    acc, n, bad = None, 0, []
+    for f, a in zip(fs, arrs):
+        if a is None or a.shape[0] != nel:
+            bad.append(os.path.basename(f)); continue
         a = a[np.argsort(a[:, 0])][:, 1:]
         acc = a if acc is None else acc + a
-    return acc / len(fs), len(fs)
+        n += 1
+    if bad:
+        print("surf_window: skipped %d malformed dump(s): %s" % (len(bad), ", ".join(bad)), file=sys.stderr)
+    if n == 0:
+        raise SystemExit("no complete surf dumps in (%d, %d] in %s" % (s0, s1, out))
+    return acc / n, n
 
 
 def grid_window(out, s0, s1):
