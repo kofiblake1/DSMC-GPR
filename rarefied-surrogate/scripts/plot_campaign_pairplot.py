@@ -3,11 +3,11 @@
 
     python3 scripts/plot_campaign_pairplot.py \
         --manifest config/campaigns/air_m5-10_80-120km_kn0.05-5_tw500-2500/manifest.csv \
-        --ledger $SCRATCH/air_campaign_v2/ledger.json --out campaign_pairplot.png [--params mach T_inf_K rho_inf T_wall_K kn]
+        --ledger $SCRATCH/air_campaign_v2/ledger.json --out campaign_pairplot.svg [--params mach altitude_km T_wall_K]
 
 Default parameters: freestream Mach number, freestream temperature, freestream density (log axis) and wall
-temperature; any other numeric manifest column can be added with --params (log axes for kn, rho_inf, n_inf,
-Re_L, L_m, mfp_inf_m). Cases in <manifest dir>/excluded_cases.txt are left out. With --ledger, points are
+temperature; any other numeric manifest column (e.g. altitude_km) can be added with --params (log axes for kn, rho_inf, n_inf,
+Re_L, L_m, mfp_inf_m). The output format follows --out's extension (.svg, .png, .pdf). Cases in <manifest dir>/excluded_cases.txt are left out. With --ledger, points are
 coloured by status (passed / failed gates / not run yet; colour plus marker shape, so status is not colour
 alone); without it, every case is one colour. Off-diagonal panels: case scatter; diagonal: per-status step
 histograms of that parameter (counts, unlabelled; the left axis keeps the row's scale).
@@ -64,6 +64,7 @@ def main():
     sel = {g[0]: (st == g[0]) if a.ledger else np.ones(len(rows), bool) for g in groups}
 
     n = len(P)
+    plt.rcParams["svg.fonttype"] = "none"                 # .svg output: text stays editable text
     plt.rcParams.update({"font.size": 9, "axes.edgecolor": GRID, "axes.labelcolor": INK_2,
                          "xtick.color": INK_2, "ytick.color": INK_2, "text.color": INK})
     fig, ax = plt.subplots(n, n, figsize=(2.4 * n + 0.6, 2.4 * n + 0.6), facecolor=SURFACE, squeeze=False)
