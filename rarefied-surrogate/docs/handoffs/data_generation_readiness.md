@@ -1,7 +1,12 @@
 # Data-generation readiness: recipes, decisions, experiment log, sampling status, loose ends
 
-Status as of 2026-10-29. This is the consolidated record before a long data-generation run. It supersedes the scattered
-statements in older docs, which are listed in §1 together with what is stale in each.
+Status as of 2026-10-29, recipes updated 2026-11-10. This is the consolidated record of the data-generation recipe and
+its history. It supersedes the scattered statements in older docs, which are listed in §1 together with what is stale in
+each.
+
+> **Campaign v2 is running (2026-11-04 →).** For its status, data map, conventions, failure taxonomy, first analysis
+> and open items, start at **`docs/handoffs/campaign_v2_status_and_analysis.md`**. Recipe changes since 10-29 are in
+> L20–L32 below and DECISIONS M22–M24.
 
 **If you are an agent on Sherlock:** read `/etc/agents/AGENTS.md` first (Rule 12). Heavy work only inside a Slurm
 allocation, and pack multi-node jobs onto whole nodes (`--nodes=N --ntasks-per-node=24`, `-p cfarhat`).
@@ -57,7 +62,7 @@ Other stale pointers:
   least-squares gradients, Beta 0.5, Gamma 1.
 - **Flux:** RotatedRiemann (3 × HLLE, `PreCompute = On`).
 - **Solver:** Exact Jacobian, BackwardEuler, GMRES(200)/RAS, `FailSafe = AlwaysOn`.
-- **CFL and stopping: `CflMax = 100`, `Eps = 1e-7`, `MaxIts = 4000`.**
+- **CFL and stopping: `CflMax = 100`, `Eps = 1e-8` (since 2026-11-03, L26/M22; was 1e-7), `MaxIts = 4000`.**
   - Eps is relative to **step 1's initial residual**: the restart file carries that reference
     (`TsDesc.C:1380`).
 - **Optional 1e-10 continuation:** restart from the 1e-7 state with `Eps = 1e-10` and 4000 more iterations
@@ -92,9 +97,14 @@ Other stale pointers:
    - **Time step:** dt2 = min(dt1, 0.5 τ_ref, 0.5 h/(|u|+c̄)).
    - **Length:** max(2 flow-throughs, 2000 steps).
 3. **Stage 2b (refill):** fnum ÷ f with f = 2^k ≤ 8, chosen by the stage-3 budget, for at least 2 more flow-throughs.
-4. **Stage 3 sampling** (`scripts/stage3_decks.py`, `sparta/stage3.py`):
+4. **Stage 3 sampling** (`scripts/stage3_decks.py`, `sparta/stage3.py`; campaign flags in `scripts/dsmc_chain.sh`):
    - **Budget:** ≥ 400 particles in the emptiest station, n_sample = max(1000, 2e6 raw samples / emptiest).
      `--max-sample` caps the length.
+   - **Campaign since 2026-11-04 (L27/L28, M22/M23):** `--max-sample 300000 --kappa-c 0.2 --kappa-max-sample 2000000
+     --n-blocks 10`.
+     - Steps = max(min(300k, budget over all stations), min(2M, budget over the curvature-limited stations)).
+     - The refill decision ignores curvature-limited stations.
+     - The window is written as 10 consecutive blocks.
    - **Decorrelation:** min(5 τ_wall, 2 L/U).
 5. **Moving on is a human decision.** `scripts/stage2_check.py` reports Cd drift, the pitot ratio and Kn_cell, and
    gates nothing.
@@ -116,8 +126,10 @@ Other stale pointers:
     3× δ on v08.
   - The regular set uses c = 1, cap = 0.05.
   - On the Kn 1 cylinder every thin station hits the cap (3.05 mm).
+- **Curvature limit (since 2026-11-03, L24/L27, M22):** δ ≤ 0.2/κ on curved walls (`--kappa-c 0.2`). Stations
+  thinned by it are flagged `kappa_limited` in `stations.json`. Sharp vertices (> 30°) are not limited.
 - **Files:** `out/<set>/stations.txt` (read by `fix ave/histo_stations`) and `stations.json` (segments, frames, δ,
-  budget).
+  budget, flags, `n_blocks`, `block_steps`).
 - **AERO-F side:** the same wall node indices.
   - **Features:** wall-node values, trapezoid length-weighted over the station's segments; this is the deploy form,
     available at any fluid-mesh wall node.
@@ -134,6 +146,11 @@ Other stale pointers:
   Runtime is 4–30 s.
 
 - **Command:** one `fix ave/histo_stations` (nevery 10; Nfreq = n_sample; cell weighting).
+  - **Air (M18, L21):** one fix per species with the `erot` keyword, writing `hist_N2.<step>.bin` and
+    `hist_O2.<step>.bin`.
+  - **Campaign (M23):** Nfreq = n_sample/10, giving 10 block files per species that sum exactly to the window
+    (`mixture.Stations` sums them; `block=k` reads one).
+  - `scripts/block_noise.py` turns the blocks into `targets_noise.json`.
 - **Binning:** 3D histogram in the station frame (t, n, z), **±8000 m/s, 160 bins per axis** plus edge bins.
   This is the campaign standard from 2026-10-29 (DECISIONS M20). Pre-10-29 argon data used ±5000/100.
 - **Edge gate:** edge-bin weight below 1e-3 per station (`targets.check_edges`).
@@ -218,7 +235,10 @@ Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run dir
 - Drawn with seeded random draws (`make_dataset.py:57-58`).
 
 **Flow-condition campaign** (`src/rarefied/campaign.py`, `scripts/sample_campaign.py`):
-- **Current design:** `config/campaigns/air_m5-10_80-120km_kn0.01-5_tw500-2500/` (untracked).
+- **Current design (2026-11-04, M24): `config/campaigns/air_m5-10_80-120km_kn0.05-5_tw500-2500/`.**
+  - 250 cases (265 drawn, seed 20261104; `excluded_cases.txt`). Kn 0.05–5 log-uniform, otherwise the same ranges.
+  - Running as campaign v2, root `$SCRATCH/air_campaign_v2`; see `campaign_v2_status_and_analysis.md`.
+- **Superseded design (Kn 0.01–5):** `config/campaigns/air_m5-10_80-120km_kn0.01-5_tw500-2500/`.
   - 200 cases, optimized Latin hypercube (seed 20261016): Mach 5–10, altitude 80–120 km, log-Kn 0.01–5,
     T_wall 500–2500 K.
   - **Gas:** N₂/O₂ air (0.79/0.21).
@@ -226,7 +246,9 @@ Full tables are in `aerof_base_drain_convergence.md` §5–§10, and the run dir
   - **Shapes:** 160 unique, 25 cases per family across 8 families (40 shapes repeat).
 - **Superseded:** the earlier 75-case design (Kn 0.05–5, T_w fixed at 500 K).
 
-**What has been run:**
+**What has been run:** (the lines below are the 10-29 state; superseded)
+- **Since then:** the air validation set (11 cases, `$SCRATCH/air_validation_v1_240`, final recipe); campaign v1
+  (cancelled after 3 cases, L30); campaign v2 (running, 137 of 250 done on 2026-11-10).
 - Only SPARTA smoke and stage-3 tests on 4 campaign cases (`$SCRATCH/sparta_campaign_{smoke,test}`).
 - **No campaign case has an AERO-F case.**
 - The `myshapes_run0*` cases are argon, Mach 10, T_w 500 K and 0.3048 m, not campaign rows.
@@ -583,5 +605,33 @@ ran back to back on 240 ranks in 5 h 49 min; v04 took 48 min and v02 1 h 23 min.
     - c008, c018: station dist/delta 4.6 / 5.4 at the NACA trailing edge, where delta jumps about 20x across
       a station at a curvature jump.
     - c011: Cp 3.3% at 6 sigma, on a curvature-limited station near a vertex.
+- **L30 Kn range narrowed to 0.05–5; campaign v1 cancelled (2026-11-04, user decision, M24).**
+  - **Campaign v1** (Kn 0.01–5, 194 cases, job 51073871): c000 (Kn 0.017) failed Cf at 6.2 % (24σ).
+    - Cause: an under-resolved near-wall grid. Only 51 % of near-wall cells were below λ/2, because stage-2 sizing
+      uses the p10 wall λ.
+    - The case took 2 h 10 min, against about 30–60 min for transition cases.
+  - **The validation set showed the same pattern:**
+    - Cf error grows as near-wall resolution drops (v02 74 % → 2.4 %, v04 95 % → 1.6 %).
+    - Below Kn 0.05 the NS error is mostly no-slip Cf; DSMC takes 1–5 h per case; bodies are 40–170 m.
+  - **Decision:** the method targets transition flow, so sample Kn 0.05–5. The new design has 250 cases.
+  - **v1 data** (c000 fail, c001 pass, c002 partial) is kept in `$SCRATCH/air_campaign_v1`.
+  - **Open, unless low Kn is revisited:** size the refinement from the minimum wall λ.
+- **L31 Campaign v2 operational fixes (2026-11-05 → 11-10).**
+  - **`case_finish.sh` order (a72690c):** `block_noise.py` now runs before `rot_check.py` and `case_gates.py`.
+    Before, the gates ran without σ and noise looked significant. c024–c029 were re-gated.
+  - **Truncated SPARTA wall dump (c123, a037f2a):** one `surf.*.dump` had 307 of 512 rows and no header.
+    `histo_surface_check.surf_window` now skips malformed dumps (majority element count). c123 was re-finished and
+    passes. It is the first such file in about 40k dumps; report it to the user if more appear.
+  - **Unusable geometry not caught by the SPARTA stub check (c095):** the AERO-F builder found it self-intersecting.
+    For future draws, screen with the AERO-F curve preparation too.
+  - The recurring C-blob shapes 1, 10, 13, 14 and 19 should leave the shape pool.
+- **L32 First analysis of campaign v2 (2026-11-10; details in `campaign_v2_status_and_analysis.md` §6).**
+  - **Tangent-sign convention:** coefficients odd in the tangential index flip sign across the stagnation point.
+    With the flow-aligned sign (× sign(u_slip)) they become consistent.
+    - Recommended for the training table: targets and signed inputs (O1, pending the user).
+  - **Noise:** sampling noise is 0.1–0.6 % of the target variance.
+  - **Predictability:** case-grouped CV gives held-out R² of 0.65–0.79 with kNN and 0.35–0.70 with linear ridge, so
+    the targets are learnable and nonlinear.
+  - **Inputs:** local loading (Cp, p_w, n_w) and curvature are the strongest single inputs; θ_r tracks Kn/Re.
 - **L19 Documentation clean-up.** Update the stale statements in §1: README, PIPELINE, schema, and the
   `argon_cylinder*.md` and `config/cases` farfield/O-grid settings.

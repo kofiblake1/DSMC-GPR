@@ -544,6 +544,16 @@ Further decisions:
   ignores the file.
 - **Campaign:** 194 cases (6 excluded for unusable surfaces).
 
+### M24 — Campaign v2: Kn 0.05–5, 250 cases (2026-11-04) `[model]`
+- **Range:** log-uniform Kn 0.05–5 (was 0.01–5). Mach 5–10, 80–120 km and T_w 500–2500 K are unchanged.
+- **Size:** 265 drawn (seed 20261104); unusable geometries and the surplus are excluded, leaving 250
+  (`config/campaigns/air_m5-10_80-120km_kn0.05-5_tw500-2500/`).
+- **Why:**
+  - The corrector targets transition and higher-Kn flow.
+  - Below about 0.05, NS errors are mostly no-slip Cf, which slip NS can address.
+  - DSMC there is prohibitively expensive and biased by near-wall resolution (readiness L30).
+- **Recipe:** unchanged from M22/M23. Gates from readiness L29. Run as `$SCRATCH/air_campaign_v2`.
+
 ### Open items in section C: status
 - **Argon transport:** resolved. A two-constant Sutherland fit (2.235e-6, 275 K) to SPARTA's VHS
   (ω = 0.734, μ_ref = 5.07e-5 Pa s at 1000 K) with Pr = 0.67.

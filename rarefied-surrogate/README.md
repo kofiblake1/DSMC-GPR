@@ -1,8 +1,9 @@
 # rarefied-surrogate
 
-> **Current status (2026-10-29):** final AERO-F/DSMC recipes, stations, targets, the experiment log, campaign status and
-> open loose ends are consolidated in `docs/handoffs/data_generation_readiness.md`; decisions in
-> `docs/decisions/DECISIONS.md` section D. Parts of this file predate them (listed in the readiness doc §1).
+> **Current status (2026-11-10):** campaign v2 (250 air cases, Kn 0.05–5) is running. **Start at
+> `docs/handoffs/campaign_v2_status_and_analysis.md`** (status, data map, conventions, first analysis, open items).
+> Recipes, history and loose ends are in `docs/handoffs/data_generation_readiness.md`; decisions in
+> `docs/decisions/DECISIONS.md` (M18–M24). Parts of this file predate them (listed in the readiness doc §1).
 
 **A DSMC-informed Gaussian Process surrogate for surface fluxes in rarefied external flow.**
 
