@@ -1,6 +1,6 @@
 # Campaign v2: status, data map, conventions and first analysis (start here)
 
-Last updated **2026-11-10**. This is the entry point for a new session working on campaign v2 data:
+Last updated **2026-11-12** (status §1, failures §5; the analysis in §6 is from 11-10). This is the entry point for a new session working on campaign v2 data:
 - running status;
 - where every file is and how to load it;
 - the conventions you need to read the targets correctly;
@@ -23,18 +23,21 @@ context compaction (Rule 12; memory and this file are not substitutes).
 
 ---
 
-## 1. Status (2026-11-10 16:30)
+## 1. Status (2026-11-12 11:00)
 
-**Job:** 51099144 (`campaign_v2`), running since 2026-11-04 11:47.
-- 10 cfarhat nodes × 24 = 240 ranks; the time limit of 7 days ends **2026-11-11 11:47**.
-- Cases run back to back; finished stages are skipped on resubmission.
+**Job:** **51969711** (`campaign_v2`, the continuation), running since 2026-11-11 15:12.
+- 10 cfarhat nodes × 240 ranks; the 7-day limit leaves 6 d 4 h.
+- The first job, 51099144, hit its limit on 2026-11-11 11:47 after 161 cases.
+- The worker resumed correctly: 155 finished cases were skipped, and c162, interrupted mid-run, was redone and
+  passes.
+  - It also re-ran c009 (the AERO-F crash, 21 min wasted) and c095 (bad geometry), because the skip rule needs
+    `gates.json` and `aerof_done`.
 
-**Progress:** 137 of 250 cases done: **114 pass, 23 fail**; 111 queued.
-- Rate is about 60 min per case. About 158 cases will be done when the job ends.
-- **Resubmit** (the same file; it resumes): `sbatch $SCRATCH/air_campaign_v2/jobs/campaign_v2.sbatch`, or queue it
-  ahead with `--dependency=afterany:51099144`.
-- The remaining ~92 cases take about 3.8 days, so completion is around **2026-11-15**.
+**Progress:** 178 of 250 cases done: **150 pass, 28 fail**; 70 queued.
+- Rate is about 53 min per case, so completion is around **2026-11-15**, within this job. No further resubmit
+  should be needed.
 - Check progress with `ledger.json` (below) and `jobs/campaign_v2.<jobid>.out`.
+- If a resubmit is ever needed: `sbatch $SCRATCH/air_campaign_v2/jobs/campaign_v2.sbatch` (it resumes).
 
 **Storage:** about 0.8 TB on `$SCRATCH` (about 6.5 GB per case), heading to about 1.6–1.7 TB. **Not archived yet**:
 Oak is pending.
@@ -155,16 +158,17 @@ for case, e in ledger.items():
 5. **Gate pass ≠ every station good, and fail ≠ every station bad.** Most failures are flags on a few stations
    (§5). Filter at station level for analysis.
 
-## 5. Failure taxonomy (23 of 137)
+## 5. Failure taxonomy (28 of 178, 2026-11-12)
 
 | group | cases | data usable? |
 |---|---|---|
-| AERO-F step-2 residual stall (plateau 1.1–5.6e-8, drag steady) | c002, c031, c047, c097, c105 | yes |
+| AERO-F step-2 residual stall (plateau 1.1–5.6e-8, drag steady) | c002, c031, c047, c097, c105, c159 | yes |
 | AERO-F drag still settling (0.02 %) | c072 | yes |
-| gate noise false alarm (3.3–3.4 σ) | c050, c133 | yes |
+| gate noise false alarm (3.1–3.4 σ) | c050, c133, c176 (Cp 3.4 %, 3.1 σ) | yes |
 | near-zero total Ch (hot wall, rotation cancels translation) | c080 | yes; the gate normalisation is wrong |
 | NACA trailing-edge δ jump at a curvature jump (dist/δ 4.6–7.5) | c008, c018, c049, c110, c115, c141 | yes, except the trailing-edge stations |
-| real total-Ch bias, low Kn (≤ 0.1) / hot walls (5.5–7.8 %, 26–64 σ) | c035, c036, c139; c121 (10 %, not yet checked) | exclude or flag Ch-sensitive use |
+| real total-Ch bias, low Kn (≤ 0.1) / hot walls (5.1–7.8 %, 25–64 σ) | c035, c036, c139, c182; c121 (10 %, not yet checked) | exclude or flag Ch-sensitive use |
+| marginal station geometry (coverage 0.968 vs 0.97; dist/δ 1.03 vs 1.02) | c142, c144 (C-blobs) | yes |
 | Cp bias near a vertex (sharp diamonds, 3.2–3.3 %, 5–6 σ) | c011, c034 | yes, except a few stations |
 | AERO-F crash (negative pressure in the far field) | c009 | no CFD, so no targets |
 | unusable geometry, never ran | c095 | — |
