@@ -1,6 +1,6 @@
 # Campaign v2: status, data map, conventions and first analysis (start here)
 
-Last updated **2026-11-12** (status §1, failures §5; the analysis in §6 is from 11-10). This is the entry point for a new session working on campaign v2 data:
+Last updated **2026-11-15: campaign COMPLETE** (status §1 and failures §5 are final; the analysis in §6 is from 11-10 on 114 cases). This is the entry point for a new session working on campaign v2 data:
 - running status;
 - where every file is and how to load it;
 - the conventions you need to read the targets correctly;
@@ -23,27 +23,29 @@ context compaction (Rule 12; memory and this file are not substitutes).
 
 ---
 
-## 1. Status (2026-11-12 11:00)
+## 1. Status: complete (2026-11-15 06:13)
 
-**Job:** **51969711** (`campaign_v2`, the continuation), running since 2026-11-11 15:12.
-- 10 cfarhat nodes × 240 ranks; the 7-day limit leaves 6 d 4 h.
-- The first job, 51099144, hit its limit on 2026-11-11 11:47 after 161 cases.
-- The worker resumed correctly: 155 finished cases were skipped, and c162, interrupted mid-run, was redone and
-  passes.
-  - It also re-ran c009 (the AERO-F crash, 21 min wasted) and c095 (bad geometry), because the skip rule needs
-    `gates.json` and `aerof_done`.
+**All 250 cases have run.** **215 pass, 35 fail** the gates (§5); most failures are flags with usable data.
 
-**Progress:** 178 of 250 cases done: **150 pass, 28 fail**; 70 queued.
-- Rate is about 53 min per case, so completion is around **2026-11-15**, within this job. No further resubmit
-  should be needed.
-- Check progress with `ledger.json` (below) and `jobs/campaign_v2.<jobid>.out`.
-- If a resubmit is ever needed: `sbatch $SCRATCH/air_campaign_v2/jobs/campaign_v2.sbatch` (it resumes).
+**Jobs:**
+- 51099144: 2026-11-04 11:47 → 11-11 11:47, time limit, 161 cases.
+- 51969711: 2026-11-11 15:12 → 11-15 06:13, 3 d 15 h, finished.
+- About 9.8 days of 10-node (240-rank) allocation in total, about 56 min per case.
 
-**Storage:** about 0.8 TB on `$SCRATCH` (about 6.5 GB per case), heading to about 1.6–1.7 TB. **Not archived yet**:
-Oak is pending.
-- Must keep: the stage-3 histograms (all blocks), `targets*.json`, `cfd_stations.json`, `targets_noise.json`,
-  `gates.json`, `ledger.json`.
-- Worth keeping: the SPARTA stage-2/2b restarts, the AERO-F `.exo` or xpost files and restart.
+**Data:** 8,314 stations in the 215 passing cases.
+- 7,178 have usable incoming-half targets with density ratio < 10 (the analysis filter, §4).
+- Most flag-only failures (§5) add usable stations too.
+
+**Storage:**
+- **1.7 TB in `$SCRATCH/air_campaign_v2`** (about 6.8 GB per case).
+- `$SCRATCH` overall: 7.3 TB of 100 TB, 1.4M of 20M files.
+- **Not archived; Oak is pending.** `$SCRATCH` purges files 90 days after their last modification.
+  - Must keep: the stage-3 histograms (all blocks), `targets*.json`, `cfd_stations.json`, `targets_noise.json`,
+    `rot_test.json`, `gates.json`, `ledger.json`.
+  - Worth keeping: the SPARTA stage-2/2b restarts, the AERO-F `.exo` or xpost files and restart.
+
+**Reruns, if wanted:** `scripts/campaign_worker.sh` (via `campaign_v2.sbatch`) skips finished cases.
+- Its skip rule needs `gates.json` and `aerof_done`, so it re-attempts c009, c095 and c241.
 
 **Older roots** (not part of v2):
 - `$SCRATCH/air_campaign_v1`: cancelled Kn 0.01–5 run; c000 failed, c001 passed, c002 partial.
@@ -158,19 +160,21 @@ for case, e in ledger.items():
 5. **Gate pass ≠ every station good, and fail ≠ every station bad.** Most failures are flags on a few stations
    (§5). Filter at station level for analysis.
 
-## 5. Failure taxonomy (28 of 178, 2026-11-12)
+## 5. Failure taxonomy (final: 35 of 250)
 
 | group | cases | data usable? |
 |---|---|---|
-| AERO-F step-2 residual stall (plateau 1.1–5.6e-8, drag steady) | c002, c031, c047, c097, c105, c159 | yes |
+| AERO-F step-2 residual stall (plateau 1.1e-8–1.8e-7, drag steady) | c002, c031, c047, c097, c105, c159, c251 | yes |
+| DSMC drag drift over the sampling window marginal (2.15 % vs 2 %) | c200 | yes |
 | AERO-F drag still settling (0.02 %) | c072 | yes |
 | gate noise false alarm (3.1–3.4 σ) | c050, c133, c176 (Cp 3.4 %, 3.1 σ) | yes |
 | near-zero total Ch (hot wall, rotation cancels translation) | c080 | yes; the gate normalisation is wrong |
-| NACA trailing-edge δ jump at a curvature jump (dist/δ 4.6–7.5) | c008, c018, c049, c110, c115, c141 | yes, except the trailing-edge stations |
-| real total-Ch bias, low Kn (≤ 0.1) / hot walls (5.1–7.8 %, 25–64 σ) | c035, c036, c139, c182; c121 (10 %, not yet checked) | exclude or flag Ch-sensitive use |
+| NACA trailing-edge δ jump at a curvature jump (dist/δ 4.6–7.5) | c008, c018, c049, c110, c115, c141, c232 | yes, except the trailing-edge stations |
+| real heat-flux bias, low Kn (≤ 0.1) and/or hot walls (total Ch 5.1–14.6 %, 12–64 σ) | c035, c036, c139, c182, c211, c252; c121 (10 %, not yet checked) | exclude or flag Ch-sensitive use |
+| real rotational-flux bias (q_rot 5.3–6.0 %, 35–40 σ), C-blobs near Kn 0.08–0.09 | c211 (also total Ch), c234 | exclude or flag Ch-sensitive use |
 | marginal station geometry (coverage 0.968 vs 0.97; dist/δ 1.03 vs 1.02) | c142, c144 (C-blobs) | yes |
 | Cp bias near a vertex (sharp diamonds, 3.2–3.3 %, 5–6 σ) | c011, c034 | yes, except a few stations |
-| AERO-F crash (negative pressure in the far field) | c009 | no CFD, so no targets |
+| AERO-F crash (negative pressure in the far field; c241: negative density after reconstruction) | c009, c241 | no CFD, so no targets |
 | unusable geometry, never ran | c095 | — |
 
 c123 had a truncated `surf.*.dump`. It was fixed (`histo_surface_check.surf_window` now skips malformed dumps),
@@ -228,10 +232,10 @@ re-finished and passes.
   - Accept "plateaued and drag steady" AERO-F runs.
 - **O3:** δ smoothing at curvature jumps (NACA trailing edge, 6 cases, about 1 in 3 NACA cases). Test on one case,
   then rerun stage 3 for the affected cases.
-- **O4:** AERO-F robustness: an early-stop exit for stalled step 2; rerun c009 at lower CFL.
+- **O4:** AERO-F robustness: an early-stop exit for stalled step 2; rerun c009 and c241 at lower CFL.
 - **O5:** analyse the total-Ch bias at low Kn and on hot walls (c035, c036, c139, c121), from existing data.
 - **O6:** archive to Oak when available (§1 lists must-keep and worth-keeping).
-- **O7:** resubmit the campaign at the 7-day limit (§1).
+- **O7:** (done) the campaign is complete.
 
 **Next analysis steps:**
 - GP pilot: about 10 nondimensional flow-aligned inputs, ARD, fixed noise from `targets_noise.json` plus a learned
