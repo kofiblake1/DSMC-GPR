@@ -9,7 +9,8 @@ Last updated **2026-11-15: campaign COMPLETE** (status §1 and failures §5 are 
 - what is still open.
 
 Background and the full history: `docs/handoffs/data_generation_readiness.md`, loose ends L1–L32 in §5. Decisions:
-`docs/decisions/DECISIONS.md`, M18–M24.
+`docs/decisions/DECISIONS.md`, M18–M24. Solver setups (AERO-F and SPARTA) at a glance:
+`docs/handoffs/campaign_v2_solver_setup_overview.md`.
 
 **If you are an agent on Sherlock:** read `/etc/agents/AGENTS.md` first, at the start of every session and after any
 context compaction (Rule 12; memory and this file are not substitutes).
@@ -39,7 +40,7 @@ context compaction (Rule 12; memory and this file are not substitutes).
 **Storage:**
 - **1.7 TB in `$SCRATCH/air_campaign_v2`** (about 6.8 GB per case).
 - `$SCRATCH` overall: 7.3 TB of 100 TB, 1.4M of 20M files.
-- **Not archived; Oak is pending.** `$SCRATCH` purges files 90 days after their last modification.
+- **Archived to Oak (2026-11-25, job 53693406):** `$OAK/kofib/DSMC-GPR/rarefied-surrogate/air_campaign_v2/`. Layout, contents of each tier and how to restore are in `docs/archive/campaign_v2_oak.md`. `$SCRATCH` purges files 90 days after their last modification (early February 2027 for the oldest), after which Oak is the only copy.
   - Must keep: the stage-3 histograms (all blocks), `targets*.json`, `cfd_stations.json`, `targets_noise.json`,
     `rot_test.json`, `gates.json`, `ledger.json`.
   - Worth keeping: the SPARTA stage-2/2b restarts, the AERO-F `.exo` or xpost files and restart.
@@ -234,7 +235,7 @@ re-finished and passes.
   then rerun stage 3 for the affected cases.
 - **O4:** AERO-F robustness: an early-stop exit for stalled step 2; rerun c009 and c241 at lower CFL.
 - **O5:** analyse the total-Ch bias at low Kn and on hot walls (c035, c036, c139, c121), from existing data.
-- **O6:** archive to Oak when available (§1 lists must-keep and worth-keeping).
+- **O6:** (done 2026-11-25) archived to Oak, tiers 1 + 2; see `docs/archive/campaign_v2_oak.md`.
 - **O7:** (done) the campaign is complete.
 
 **Next analysis steps:**
