@@ -298,6 +298,9 @@ These are pending confirmations, tracked here so they aren't lost — resolve in
 - **Domain extent / far-field placement** rule vs. existing AERO-F setup infrastructure — *to confirm*.
 - **Which Kn cases to run** (all four vs. focus), symmetry (half vs. full cylinder), 2-D planar confirmation — *to confirm*.
 - **Argon constants** (molecular mass, gamma = 5/3) stated but to be confirmed against the papers.
+- **Per-geometry surrogates over a flight envelope** (recorded 2026-11-12): a possible direction after the current
+  workflow and publication, not a change of plan. It extends M8's per-geometry arm.
+  See `docs/future/per_geometry_surrogates.md`.
 
 ---
 
