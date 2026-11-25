@@ -34,6 +34,10 @@ ml python/3.12.1 >/dev/null 2>&1
 ml py-numpy/1.26.3_py312 py-scipy/1.16.0_py312 \
    py-matplotlib/3.10.3_py312 py-pandas/2.2.1_py312 >/dev/null 2>&1
 
+# LaTeX for figure text (src/rarefied/plotting/rarefied.mplstyle sets text.usetex).
+ml system >/dev/null 2>&1
+ml texlive/2019 >/dev/null 2>&1
+
 # Pure-python extras that have no py312 module (tqdm, pyyaml). Created with:
 #   python3 -m venv --system-site-packages $RAREFIED_VENV
 #   $RAREFIED_VENV/bin/pip install tqdm pyyaml

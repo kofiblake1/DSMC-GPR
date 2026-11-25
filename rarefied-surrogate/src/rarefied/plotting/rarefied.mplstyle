@@ -1,0 +1,27 @@
+# Figure style for rarefied-surrogate publications (v1).
+# Apply with rarefied.plotting.use_style() or plt.style.use(rarefied.plotting.STYLE).
+# Needs a LaTeX install on PATH (Sherlock: `ml system` then `ml texlive/2019`; env.sh does this).
+
+# ---- text: LaTeX math and Computer Modern ----
+text.usetex: True
+text.latex.preamble: \usepackage{amsmath}\usepackage{amssymb}
+font.family: serif
+font.serif: Computer Modern
+
+# ---- colour cycle: ColorBrewer Set1 ----
+axes.prop_cycle: cycler('color', ['e41a1c', '377eb8', '4daf4a', '984ea3', 'ff7f00', 'ffff33', 'a65628', 'f781bf', '999999'])
+
+# ---- ticks: inward ----
+xtick.direction: in
+ytick.direction: in
+
+# ---- grid: on ----
+axes.grid: True
+grid.linewidth: 0.5
+
+# ---- lines ----
+lines.linewidth: 0.8
+
+# ---- saving ----
+savefig.bbox: tight
+savefig.format: pdf

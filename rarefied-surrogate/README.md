@@ -4,6 +4,8 @@
 > `docs/handoffs/campaign_v2_status_and_analysis.md`** (status, data map, conventions, first analysis, open items).
 > Recipes, history and loose ends are in `docs/handoffs/data_generation_readiness.md`; decisions in
 > `docs/decisions/DECISIONS.md` (M18–M24). Parts of this file predate them (listed in the readiness doc §1).
+> **Figures:** style guide, conventions and index in `docs/figures/README.md` (style file
+> `src/rarefied/plotting/rarefied.mplstyle`).
 
 **A DSMC-informed Gaussian Process surrogate for surface fluxes in rarefied external flow.**
 
