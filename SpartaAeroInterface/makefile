@@ -1,6 +1,8 @@
 
 # Path to SPARTA library directory
-SPARTA_LIB_DIR := $(HOME)/sparta-20Jan2025/src
+# Override to build against another tree, e.g.
+#   make SPARTA_LIB_DIR=$(HOME)/sparta-rarefied/src
+SPARTA_LIB_DIR ?= $(HOME)/sparta-20Jan2025/src
 
 CXX := mpic++
 CXXFLAGS := -O3 -Wall -Wextra -Wconversion -std=c++17 -I$(SPARTA_LIB_DIR)

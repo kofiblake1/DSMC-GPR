@@ -26,3 +26,6 @@ results/
 *.pdf
 *.jpg
 *.jpeg
+
+# SpartaAeroInterface build product (rebuild with: cd SpartaAeroInterface && make)
+SpartaAeroInterface/main

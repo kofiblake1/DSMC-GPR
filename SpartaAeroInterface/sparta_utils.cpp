@@ -6,7 +6,7 @@
 #include <typeinfo>
 #include <unistd.h>
 
-#include "../../sparta-20Jan2025/src/library.h"
+#include "library.h"   // found via -I$(SPARTA_LIB_DIR) in makefile
 #include "sparta_utils.hpp"
 
 void define_string(void* sparta_ptr, const std::string& name, const std::string& value)
