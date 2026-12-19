@@ -11,6 +11,9 @@ within the DSMC-GPR repository; paths below are relative to it.
 - **Decisions:** `docs/decisions/DECISIONS.md`.
 - **Archived campaign data (Oak):** `docs/archive/campaign_v2_oak.md`, which covers where the permanent copy is,
   what each tar holds, and how to restore it. The `$SCRATCH` copy is temporary.
+- **Coupled DSMC-FEM (SPARTA + AERO-S) validation cases** live outside this directory: the shock-driven ellipse
+  against Chen et al. 2012 is in `../docs/handoffs/ellipse_validation.md`; the beam lock-in campaign is in
+  `$SCRATCH/DSMC_FEM_VALIDATION_P1/BEAM_LOCKIN/PHASE_6_LOCKIN/README_CAMPAIGN.md` (copy on Oak).
 - **Figures:** read `docs/figures/README.md` before making or changing any figure.
   - It covers the style file (`src/rarefied/plotting/rarefied.mplstyle`), `use_style()` and `save()` (always .svg and
     .png), the shared `pairplot()`, and the labelling, scale and colour conventions.
