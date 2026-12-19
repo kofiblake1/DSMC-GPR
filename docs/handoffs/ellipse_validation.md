@@ -80,7 +80,7 @@ Chen, Xu, Lee & Cai, J. Comput. Phys. 231 (2012) 6643 (`docs/papers/shock_driven
   molecule re-emitted more slowly than a receding wall can therefore end up inside the body. The rate is about
   (v_wall / c)², estimated ≤ 0.03% of collisions here. With `fix grid/check` this shows as a few warnings per run.
 - **Beam fix unchanged.** `fix AERO_S_beam` still uses the old removal. A port of Stage 2 is parked, never compiled,
-  at `~/sparta-rarefied/src/fix_AERO_S_beam.{cpp,h}.stage2_untested`; its header says how to test it. The PHASE_6 beam
+  at `~/sparta-for-aerof/src/fix_AERO_S_beam.{cpp,h}.stage2_untested`; its header says how to test it. The PHASE_6 beam
   results used the original. My estimate of the bias there: about 2% on the forces, uniform. That cannot produce the
   ~16% displacement-proportional stiffening behind the lock-in peak at f1/fs ≈ 0.93.
 
@@ -90,7 +90,7 @@ Chen, Xu, Lee & Cai, J. Comput. Phys. 231 (2012) 6643 (`docs/papers/shock_driven
 |---|---|
 | SPARTA live build tree (used by all runs) | `~/sparta-20Jan2025` (`src/fix_AERO_S.{cpp,h}`; library `src/libsparta_mpi.so`) |
 | pre-change copies | `~/sparta-20Jan2025/backup_pre_cutcell_20261216/` (original fix + libraries + `spa_mpi`; `fix_AERO_S.stage1.*`) |
-| SPARTA fork (preservation) | `~/sparta-rarefied` = github `kofiblake1/sparta-for-aerof`. `src/fix_AERO_S.{cpp,h}` updated 2026-12-19 to the live version (body frame + Stage 1/2), **uncommitted** |
+| SPARTA fork (preservation) | `~/sparta-for-aerof` = github `kofiblake1/sparta-for-aerof`. `src/fix_AERO_S.{cpp,h}` updated 2026-12-19 to the live version (body frame + Stage 1/2) |
 | coupler | `~/DSMC-GPR/SpartaAeroInterface/main` (links the live `libsparta_mpi.so`), AERO-S `~/aero-s/bin/aeros` (`Hetero.d/SpartaExchanger.C`) |
 | rebuild SPARTA | inside a job: `cd ~ && bash ./compile_sparta.sh` (make mpi, mode=lib, mode=shlib; about 25 s). Batch wrapper: `$SCRATCH/build_logs/recompile_sparta.sbatch` (`sbatch --wait`). Never rebuild while a coupled job is running. 64-bit cell IDs (BIGBIG) |
 

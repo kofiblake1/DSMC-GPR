@@ -1,7 +1,7 @@
 
 # Path to SPARTA library directory
 # Override to build against another tree, e.g.
-#   make SPARTA_LIB_DIR=$(HOME)/sparta-rarefied/src
+#   make SPARTA_LIB_DIR=$(HOME)/sparta-for-aerof/src
 SPARTA_LIB_DIR ?= $(HOME)/sparta-20Jan2025/src
 
 CXX := mpic++
